@@ -39,12 +39,14 @@ class MainActivity : ComponentActivity() {
         val app = application as MystifyApp
         setContent {
             val palette by viewModel.palette.collectAsState()
-            val engineReady by app.engineReady.collectAsState()
+            val engineState by app.engineState.collectAsState()
             val authState by viewModel.authState.collectAsState()
 
-            LaunchedEffect(engineReady) {
-                if (engineReady) {
-                    viewModel.bootstrap()
+            LaunchedEffect(engineState) {
+                when (val s = engineState) {
+                    EngineInitState.Ready -> viewModel.bootstrap()
+                    is EngineInitState.Failed -> viewModel.onEngineInitFailed(s.message)
+                    EngineInitState.Loading -> Unit
                 }
             }
 
@@ -86,7 +88,8 @@ class MainActivity : ComponentActivity() {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+        // Use startService so Media3 promotes the service to foreground only once playback is active.
         val intent = Intent(this, PlaybackService::class.java)
-        ContextCompat.startForegroundService(this, intent)
+        runCatching { startService(intent) }
     }
 }

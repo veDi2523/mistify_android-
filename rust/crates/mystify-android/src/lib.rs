@@ -22,8 +22,10 @@ pub struct EngineState {
 }
 
 static ENGINE: OnceLock<EngineState> = OnceLock::new();
+static INIT_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn init_engine(data_dir: PathBuf, cache_dir: PathBuf) -> Result<String, String> {
+    let _guard = INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::create_dir_all(&data_dir);
     let _ = std::fs::create_dir_all(&cache_dir);
     let logs_dir = data_dir.join("logs");
@@ -48,8 +50,13 @@ pub fn init_engine(data_dir: PathBuf, cache_dir: PathBuf) -> Result<String, Stri
         let _ = ENGINE.set(state);
     }
 
-    if let Some(saved) = AuthSession::saved() {
-        activate_session(saved);
+    let has_active_session = ENGINE
+        .get()
+        .is_some_and(|s| s.session.lock().unwrap_or_else(|e| e.into_inner()).is_some());
+    if !has_active_session {
+        if let Some(saved) = AuthSession::saved() {
+            activate_session(saved);
+        }
     }
     Ok(ok_json())
 }
@@ -72,13 +79,17 @@ fn activate_session(session: AuthSession) {
     let Some(state) = ENGINE.get() else {
         return;
     };
+    let mut player_guard = state.player.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(old) = player_guard.take() {
+        old.stop();
+    }
     let cache = AudioCache::new(state.cache_dir.clone(), AUDIO_CACHE_MAX_BYTES);
     let player = Player::spawn_with(session.clone(), cache);
     if let Some(waker) = state.waker.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         player.set_waker(move || waker());
     }
     *state.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
-    *state.player.lock().unwrap_or_else(|e| e.into_inner()) = Some(player);
+    *player_guard = Some(player);
 }
 
 fn require_session() -> Result<AuthSession, String> {
@@ -111,18 +122,35 @@ pub fn has_session() -> bool {
 }
 
 pub fn get_session_info() -> Result<String, String> {
-    let _ = engine()?;
-    let session = engine()?.session.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    let state = engine()?;
+    let session = state
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
         .or_else(|| {
             let s = AuthSession::saved()?;
             activate_session(s.clone());
             Some(s)
         });
     let json = match session {
-        Some(s) => serde_json::json!({
-            "authenticated": true,
-            "username": s.username(),
-        }),
+        Some(s) => match state.rt.block_on(s.token()) {
+            Ok(_) => serde_json::json!({
+                "authenticated": true,
+                "username": s.username(),
+            }),
+            Err(err) if mystify_core::auth::login_rejected(&err) => {
+                let _ = logout();
+                serde_json::json!({
+                    "authenticated": false,
+                    "username": serde_json::Value::Null,
+                })
+            }
+            Err(_) => serde_json::json!({
+                "authenticated": true,
+                "username": s.username(),
+            }),
+        },
         None => serde_json::json!({
             "authenticated": false,
             "username": serde_json::Value::Null,
@@ -152,14 +180,18 @@ pub fn poll_device_login(device_code: &str) -> Result<String, String> {
         DevicePoll::Expired => serde_json::json!({ "status": "expired" }),
         DevicePoll::Denied => serde_json::json!({ "status": "denied" }),
         DevicePoll::Approved(mut stored) => {
-            let fetched = state.rt.block_on(login::fetch_current_username(&stored.access_token));
-            if stored.username.is_none() {
-                stored.username = fetched;
+            if stored.username.as_deref().unwrap_or("").trim().is_empty() {
+                stored.username = state
+                    .rt
+                    .block_on(login::fetch_current_username(&stored.access_token));
             }
+            let username = dto::validate_authorized_username(stored.username.as_deref())?;
+            stored.username = Some(username.clone());
             login::save_stored_session(&stored).map_err(|e| e.to_string())?;
-            let username = stored.username.clone();
             if let Some(session) = AuthSession::saved() {
                 activate_session(session);
+            } else {
+                return Err("failed to activate saved Spotify session".to_string());
             }
             serde_json::json!({ "status": "authorized", "username": username })
         }
@@ -361,14 +393,18 @@ mod jni_api {
         cache_dir: JString,
     ) -> jstring {
         let out = panic_guard::guard_json(|| {
-            if !NDK_CTX_INIT.swap(true, Ordering::SeqCst) {
-                let vm = env.get_java_vm().map_err(|e| e.to_string())?;
-                let ctx_ref = env.new_global_ref(context).map_err(|e| e.to_string())?;
-                let ctx_ptr = ctx_ref.as_obj().as_raw() as *mut c_void;
-                let vm_ptr = vm.get_java_vm_pointer() as *mut c_void;
-                std::mem::forget(ctx_ref);
-                unsafe {
-                    ndk_context::initialize_android_context(vm_ptr, ctx_ptr);
+            if !NDK_CTX_INIT.load(Ordering::SeqCst) {
+                let _lock = INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                if !NDK_CTX_INIT.load(Ordering::SeqCst) {
+                    let vm = env.get_java_vm().map_err(|e| e.to_string())?;
+                    let ctx_ref = env.new_global_ref(context).map_err(|e| e.to_string())?;
+                    let ctx_ptr = ctx_ref.as_obj().as_raw() as *mut c_void;
+                    let vm_ptr = vm.get_java_vm_pointer() as *mut c_void;
+                    std::mem::forget(ctx_ref);
+                    unsafe {
+                        ndk_context::initialize_android_context(vm_ptr, ctx_ptr);
+                    }
+                    NDK_CTX_INIT.store(true, Ordering::SeqCst);
                 }
             }
             let data = PathBuf::from(jstr_to_string(&mut env, &data_dir));

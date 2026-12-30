@@ -100,6 +100,7 @@ pub enum CommandDto {
         track: Track,
     },
     TogglePause,
+    Pause,
     Next,
     Previous,
     SeekMs {
@@ -110,7 +111,18 @@ pub enum CommandDto {
     },
     ToggleShuffle,
     CycleRepeat,
+    SetRepeat {
+        mode: String,
+    },
     Stop,
+}
+
+pub fn validate_authorized_username(username: Option<&str>) -> Result<String, String> {
+    username
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "Spotify sign-in succeeded, but account profile could not be loaded".to_string())
 }
 
 pub fn parse_command(json: &str) -> Result<PlayerCommand, String> {
@@ -129,12 +141,21 @@ pub fn parse_command(json: &str) -> Result<PlayerCommand, String> {
         },
         CommandDto::PlayTrack { track } => PlayerCommand::PlayTrack(track),
         CommandDto::TogglePause => PlayerCommand::TogglePause,
+        CommandDto::Pause => PlayerCommand::SetPaused(true),
         CommandDto::Next => PlayerCommand::Next,
         CommandDto::Previous => PlayerCommand::Previous,
         CommandDto::SeekMs { ms } => PlayerCommand::SeekMs(ms),
         CommandDto::SetVolume { volume } => PlayerCommand::SetVolume(volume.clamp(0.0, 1.0)),
         CommandDto::ToggleShuffle => PlayerCommand::ToggleShuffle,
         CommandDto::CycleRepeat => PlayerCommand::CycleRepeat,
+        CommandDto::SetRepeat { mode } => {
+            let parsed = match mode.as_str() {
+                "track" | "one" => RepeatMode::Track,
+                "context" | "all" => RepeatMode::Context,
+                _ => RepeatMode::Off,
+            };
+            PlayerCommand::SetRepeat(parsed)
+        }
         CommandDto::Stop => PlayerCommand::Stop,
     })
 }
@@ -170,5 +191,48 @@ mod tests {
         assert_eq!(v["playing"], false);
         assert_eq!(v["repeat"], "off");
         assert!(v["nowPlaying"].is_null());
+    }
+
+    #[test]
+    fn parse_play_track_with_playcount_null_succeeds() {
+        let raw = r#"{
+            "type": "PlayTrack",
+            "track": {
+                "uri": "spotify:track:abc",
+                "title": "Song",
+                "artists": [],
+                "artist_names": "Artist",
+                "album": null,
+                "duration_ms": 180000,
+                "art": {"sources": []},
+                "color": null,
+                "playable": true,
+                "explicit": false,
+                "track_number": 1,
+                "disc_number": 1,
+                "playcount": null
+            }
+        }"#;
+        let cmd = parse_command(raw);
+        assert!(cmd.is_ok(), "PlayTrack failed: {:?}", cmd.err());
+    }
+
+    #[test]
+    fn parse_pause_and_set_repeat_commands() {
+        assert!(matches!(
+            parse_command(r#"{"type":"Pause"}"#),
+            Ok(PlayerCommand::SetPaused(true))
+        ));
+        assert!(matches!(
+            parse_command(r#"{"type":"SetRepeat","mode":"track"}"#),
+            Ok(PlayerCommand::SetRepeat(mystify_player::RepeatMode::Track))
+        ));
+    }
+
+    #[test]
+    fn poll_username_validation_rejects_blank() {
+        assert!(validate_authorized_username(None).is_err());
+        assert!(validate_authorized_username(Some("")).is_err());
+        assert_eq!(validate_authorized_username(Some("alice")).unwrap(), "alice");
     }
 }

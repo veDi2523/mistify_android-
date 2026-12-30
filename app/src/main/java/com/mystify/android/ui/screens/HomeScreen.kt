@@ -115,34 +115,44 @@ fun HomeScreen(
                     }
                 }
                 is UiState.Ready -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                    ) {
-                        items(
-                            items = current.data.sections,
-                            key = { it.uri.ifBlank { it.title } },
-                        ) { section ->
-                            Column(modifier = Modifier.animateItem()) {
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = palette.text,
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 20.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    items(
-                                        items = section.cards,
-                                        key = { it.uri.ifBlank { it.title } },
-                                    ) { card ->
-                                        ShelfCard(
-                                            card = card,
-                                            onClick = { onCardClick(card) },
-                                        )
+                    if (current.data.sections.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Nothing to show right now",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = palette.muted,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                        ) {
+                            items(
+                                items = current.data.sections.withIndex().toList(),
+                                key = { (idx, s) -> "${s.uri.ifBlank { s.title }}_$idx" },
+                            ) { (_, section) ->
+                                Column(modifier = Modifier.animateItem()) {
+                                    Text(
+                                        text = section.title,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = palette.text,
+                                        modifier = Modifier.padding(horizontal = 20.dp),
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 20.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        items(
+                                            items = section.cards.withIndex().toList(),
+                                            key = { (idx, c) -> "${c.uri.ifBlank { c.title }}_$idx" },
+                                        ) { (_, card) ->
+                                            ShelfCard(
+                                                card = card,
+                                                onClick = { onCardClick(card) },
+                                            )
+                                        }
                                     }
                                 }
                             }

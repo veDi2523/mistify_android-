@@ -30,9 +30,9 @@ inline fun <reified T> decodeBridgeResult(
 ): BridgeResult<T> {
     return try {
         val element = json.parseToJsonElement(raw)
-        if (element is JsonObject && element.containsKey("error") && element["error"]?.jsonPrimitive?.isString == true) {
-            val err = element["error"]!!.jsonPrimitive.content
-            if (err.isNotBlank()) return BridgeResult.Failure(err)
+        if (element is JsonObject && element.size == 1 && element.containsKey("error")) {
+            val err = runCatching { element["error"]?.jsonPrimitive?.content }.getOrNull()
+            if (!err.isNullOrBlank()) return BridgeResult.Failure(err)
         }
         BridgeResult.Success(json.decodeFromString<T>(raw))
     } catch (e: Exception) {
@@ -111,6 +111,7 @@ data class TrackDto(
     val explicit: Boolean = false,
     @SerialName("track_number") val trackNumber: Int = 0,
     @SerialName("disc_number") val discNumber: Int = 1,
+    val playcount: Long? = null,
 )
 
 @Serializable
@@ -262,6 +263,10 @@ sealed interface PlayerCommandDto {
     data object TogglePause : PlayerCommandDto
 
     @Serializable
+    @SerialName("Pause")
+    data object Pause : PlayerCommandDto
+
+    @Serializable
     @SerialName("Next")
     data object Next : PlayerCommandDto
 
@@ -284,6 +289,10 @@ sealed interface PlayerCommandDto {
     @Serializable
     @SerialName("CycleRepeat")
     data object CycleRepeat : PlayerCommandDto
+
+    @Serializable
+    @SerialName("SetRepeat")
+    data class SetRepeat(val mode: String) : PlayerCommandDto
 
     @Serializable
     @SerialName("Stop")

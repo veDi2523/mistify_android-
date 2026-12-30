@@ -1,5 +1,6 @@
 package com.mystify.android.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -80,6 +81,7 @@ fun MainScaffold(
     val detailState by viewModel.detailState.collectAsState()
     val playerState by viewModel.playerState.collectAsState()
     val likedUris by viewModel.likedUris.collectAsState()
+    val commandError by viewModel.commandError.collectAsState()
 
     var activeTab by remember { mutableStateOf(MainTab.Home) }
     var activeDetailUri by remember { mutableStateOf<String?>(null) }
@@ -87,6 +89,19 @@ fun MainScaffold(
     val expansion = remember { Animatable(0f) }
     val reduced = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
+
+    BackHandler(enabled = expansion.value > 0.05f || activeDetailUri != null) {
+        if (expansion.value > 0.05f) {
+            scope.launch {
+                expansion.animateTo(
+                    0f,
+                    MystifyMotion.motionSpec(MystifyMotion.FluidSpring, reduced),
+                )
+            }
+        } else {
+            activeDetailUri = null
+        }
+    }
 
     val openCard: (CardDto) -> Unit = { card ->
         if (card.track != null) {
@@ -179,6 +194,23 @@ fun MainScaffold(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val errMsg = commandError
+                if (errMsg != null) {
+                    GlassSurface(
+                        cornerRadius = 16.dp,
+                        tintAlpha = 0.78f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(onClick = viewModel::clearCommandError),
+                    ) {
+                        Text(
+                            text = errMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = androidx.compose.ui.graphics.Color(0xFFFFB4B4),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                    }
+                }
                 if (playerState.nowPlaying != null) {
                     MorphingMiniPlayer(
                         playerState = playerState,

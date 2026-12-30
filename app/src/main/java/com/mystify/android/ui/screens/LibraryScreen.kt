@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +89,23 @@ fun LibraryScreen(
                     Icon(
                         imageVector = if (gridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
                         contentDescription = "Toggle layout",
+                        tint = palette.text,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            GlassSurface(
+                shape = CircleShape,
+                tintAlpha = 0.5f,
+                modifier = Modifier
+                    .size(42.dp)
+                    .springClickable(onClick = onRetry),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.Refresh,
+                        contentDescription = "Refresh library",
                         tint = palette.text,
                         modifier = Modifier.size(20.dp),
                     )
@@ -177,32 +195,42 @@ fun LibraryScreen(
                 ErrorBanner(message = state.message, onRetry = onRetry)
             }
             is UiState.Ready -> {
-                AnimatedContent(
-                    targetState = gridMode,
-                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-                    label = "libraryLayout",
-                ) { isGrid ->
-                    if (isGrid) {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(18.dp),
-                        ) {
-                            items(state.data.items, key = { it.uri }) { item ->
-                                LibraryGridItem(item = item, onClick = { onItemClick(item.uri) })
+                if (state.data.items.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No playlists or albums yet",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.muted,
+                        )
+                    }
+                } else {
+                    AnimatedContent(
+                        targetState = gridMode,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                        label = "libraryLayout",
+                    ) { isGrid ->
+                        if (isGrid) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                            ) {
+                                items(state.data.items.withIndex().toList(), key = { (idx, item) -> "${item.uri}_$idx" }) { (_, item) ->
+                                    LibraryGridItem(item = item, onClick = { onItemClick(item.uri) })
+                                }
                             }
-                        }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
-                        ) {
-                            items(state.data.items, key = { it.uri }) { item ->
-                                LibraryListItem(item = item, onClick = { onItemClick(item.uri) })
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                            ) {
+                                items(state.data.items.withIndex().toList(), key = { (idx, item) -> "${item.uri}_$idx" }) { (_, item) ->
+                                    LibraryListItem(item = item, onClick = { onItemClick(item.uri) })
+                                }
                             }
                         }
                     }

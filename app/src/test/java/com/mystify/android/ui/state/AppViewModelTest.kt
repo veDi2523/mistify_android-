@@ -94,6 +94,39 @@ class AppViewModelTest {
         assertFalse("spotify:track:1" in vm.likedUris.value)
     }
 
+    @Test
+    fun logoutClearsSearchQueryAndLikedUris() = runTest {
+        val fake = FakeDataSource(authenticated = true)
+        val vm = AppViewModel(fake)
+        vm.onSearchQueryChanged("jazz")
+        vm.toggleLike("spotify:track:42")
+        advanceUntilIdle()
+        vm.logout()
+        advanceUntilIdle()
+        assertEquals("", vm.searchQuery.value)
+        assertTrue(vm.likedUris.value.isEmpty())
+    }
+
+    @Test
+    fun bootstrapSkipsReloadWhenAlreadySignedIn() = runTest {
+        val fake = FakeDataSource(authenticated = true)
+        val vm = AppViewModel(fake)
+        vm.bootstrap()
+        advanceUntilIdle()
+        vm.bootstrap()
+        advanceUntilIdle()
+        assertEquals(1, fake.homeLoads)
+    }
+
+    @Test
+    fun engineInitFailureRoutesToErrorNotSignedOut() = runTest {
+        val fake = FakeDataSource(authenticated = false)
+        val vm = AppViewModel(fake)
+        vm.onEngineInitFailed("native crash")
+        assertTrue(vm.authState.value is AuthState.Error)
+        assertEquals("native crash", (vm.authState.value as AuthState.Error).message)
+    }
+
     private class FakeDataSource(
         private val authenticated: Boolean,
         private val homeResult: BridgeResult<HomeDataDto> = BridgeResult.Success(HomeDataDto(greeting = "Hi")),
@@ -101,12 +134,16 @@ class AppViewModelTest {
     ) : MystifyDataSource {
         override val playerState: StateFlow<PlayerStateDto> = MutableStateFlow(PlayerStateDto())
         val searchQueries = mutableListOf<String>()
+        var homeLoads = 0
 
         override suspend fun getSessionInfo() = BridgeResult.Success(SessionInfoDto(authenticated, if (authenticated) "tester" else null))
         override suspend fun startDeviceLogin() = BridgeResult.Success(DeviceCodeDto())
         override suspend fun pollDeviceLogin(deviceCode: String) = BridgeResult.Success(DevicePollDto("pending"))
         override suspend fun logout() = BridgeResult.Success(OkDto(ok = true))
-        override suspend fun loadHome() = homeResult
+        override suspend fun loadHome(): BridgeResult<HomeDataDto> {
+            homeLoads += 1
+            return homeResult
+        }
         override suspend fun search(query: String): BridgeResult<SearchDataDto> {
             searchQueries += query
             return BridgeResult.Success(SearchDataDto(query = query))

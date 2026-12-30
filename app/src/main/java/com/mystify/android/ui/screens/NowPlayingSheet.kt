@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -57,17 +57,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.palette.graphics.Palette
-import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
@@ -80,8 +81,11 @@ import com.mystify.android.ui.theme.LocalMystifyPalette
 import com.mystify.android.ui.theme.LocalReducedMotion
 import com.mystify.android.ui.theme.MystifyMotion
 import com.mystify.android.ui.theme.springClickable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -98,6 +102,8 @@ fun MorphingMiniPlayer(
 ) {
     val track = playerState.nowPlaying ?: return
     val palette = LocalMystifyPalette.current
+    val density = LocalDensity.current
+    val expandThresholdPx = remember(density) { with(density) { 40.dp.toPx() } }
     var posMs by remember(track.uri) { mutableLongStateOf(playerState.positionMs) }
 
     LaunchedEffect(playerState.playing, track.uri) {
@@ -117,11 +123,12 @@ fun MorphingMiniPlayer(
     GlassSurface(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
+            .pointerInput(expandThresholdPx) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
+                    onDragCancel = { totalDrag = 0f },
                     onDragEnd = {
-                        if (totalDrag < -70f) onExpand()
+                        if (totalDrag < -expandThresholdPx) onExpand()
                         totalDrag = 0f
                     },
                     onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
@@ -224,6 +231,7 @@ fun NowPlayingOverlay(
     val palette = LocalMystifyPalette.current
     val reduced = LocalReducedMotion.current
     val context = LocalContext.current
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
     var dynamicTop by remember { mutableStateOf(palette.bgTop) }
@@ -231,25 +239,31 @@ fun NowPlayingOverlay(
     val artUrl = track.art.pick(640)
 
     LaunchedEffect(artUrl, palette) {
-        if (artUrl.isNullOrBlank()) {
-            dynamicTop = palette.bgTop
-            dynamicGlow = palette.bgGlow
-            return@LaunchedEffect
-        }
-        runCatching {
-            val loader = ImageLoader(context)
+        dynamicTop = palette.bgTop
+        dynamicGlow = palette.bgGlow
+        if (artUrl.isNullOrBlank()) return@LaunchedEffect
+        try {
+            val loader = SingletonImageLoader.get(context)
             val request = ImageRequest.Builder(context)
                 .data(artUrl)
                 .allowHardware(false)
                 .build()
-            val bmp = loader.execute(request).image?.toBitmap()
-            if (bmp != null) {
+            val bmp = loader.execute(request).image?.toBitmap() ?: return@LaunchedEffect
+            val (topColor, glowColor) = withContext(Dispatchers.Default) {
                 val p = Palette.from(bmp).generate()
-                val vibrant = p.getVibrantColor(0)
                 val darkMuted = p.getDarkMutedColor(0)
-                if (darkMuted != 0) dynamicTop = Color(darkMuted)
-                if (vibrant != 0) dynamicGlow = Color(vibrant).copy(alpha = 0.55f)
+                val vibrant = p.getVibrantColor(0)
+                val top = if (darkMuted != 0) Color(darkMuted) else palette.bgTop
+                val glow = if (vibrant != 0) Color(vibrant).copy(alpha = 0.55f) else palette.bgGlow
+                top to glow
             }
+            dynamicTop = topColor
+            dynamicGlow = glowColor
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            dynamicTop = palette.bgTop
+            dynamicGlow = palette.bgGlow
         }
     }
 
@@ -267,6 +281,14 @@ fun NowPlayingOverlay(
 
     val coverSwipeX = remember { Animatable(0f) }
     val dragDismissY = remember { Animatable(0f) }
+    val dismissDistancePx = remember(density) { with(density) { 120.dp.toPx() } }
+    val skipDistancePx = remember(density) { with(density) { 80.dp.toPx() } }
+
+    LaunchedEffect(expansion) {
+        if (expansion <= 0.02f && dragDismissY.value > 0f) {
+            dragDismissY.snapTo(0f)
+        }
+    }
 
     val activeFraction = if (dragging) {
         dragFraction
@@ -292,138 +314,160 @@ fun NowPlayingOverlay(
         label = "shuffleTint",
     )
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = expansion.coerceIn(0f, 1f)
-                translationY = (1f - expansion) * 900f + dragDismissY.value
-            }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        if (dragDismissY.value > 220f) {
-                            scope.launch { dragDismissY.snapTo(0f) }
-                            onDismiss()
-                        } else {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val viewportHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = expansion.coerceIn(0f, 1f)
+                    translationY = (1f - expansion) * viewportHeightPx + dragDismissY.value
+                }
+                .pointerInput(dismissDistancePx) {
+                    val velocityTracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragCancel = {
+                            velocityTracker.resetTracking()
                             scope.launch {
                                 dragDismissY.animateTo(
                                     0f,
                                     MystifyMotion.motionSpec(MystifyMotion.FluidSpring, reduced),
                                 )
                             }
-                        }
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        val next = (dragDismissY.value + dragAmount).coerceAtLeast(0f)
-                        scope.launch { dragDismissY.snapTo(next) }
-                    },
-                )
-            },
-    ) {
-        LiquidBackground(
-            primaryColor = dynamicTop,
-            secondaryColor = palette.bgBottom,
-            glowColor = dynamicGlow,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Handle & Collapse row
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.28f)),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Collapse",
-                        tint = palette.text,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .springClickable(onClick = onDismiss)
-                            .padding(4.dp),
+                        },
+                        onDragEnd = {
+                            val vy = velocityTracker.calculateVelocity().y
+                            velocityTracker.resetTracking()
+                            if (dragDismissY.value > dismissDistancePx || vy > 1200f) {
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    dragDismissY.animateTo(
+                                        0f,
+                                        MystifyMotion.motionSpec(MystifyMotion.FluidSpring, reduced),
+                                    )
+                                }
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val next = (dragDismissY.value + dragAmount).coerceAtLeast(0f)
+                            scope.launch { dragDismissY.snapTo(next) }
+                        },
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                },
+        ) {
+            LiquidBackground(
+                primaryColor = dynamicTop,
+                secondaryColor = palette.bgBottom,
+                glowColor = dynamicGlow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Handle & Collapse row
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.28f)),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "PLAYING FROM",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.muted,
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Collapse",
+                            tint = palette.text,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .springClickable(onClick = onDismiss)
+                                .padding(4.dp),
                         )
-                        Text(
-                            text = playerState.contextLabel.ifBlank { "Mystify" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "PLAYING FROM",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                            )
+                            Text(
+                                text = playerState.contextLabel.ifBlank { "Mystify" },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.size(36.dp))
+                    }
+
+                    Spacer(Modifier.weight(0.6f))
+
+                    // Swipeable Cover Art with spring tilt & settle
+                    AnimatedContent(
+                        targetState = track.uri to artUrl,
+                        transitionSpec = {
+                            (fadeIn(tween(260)) + scaleIn(initialScale = 0.92f)) togetherWith
+                                (fadeOut(tween(180)) + scaleOut(targetScale = 1.04f))
+                        },
+                        label = "coverTransition",
+                    ) { (targetUri, targetArtUrl) ->
+                        ArtworkImage(
+                            url = targetArtUrl,
+                            contentDescription = track.title,
+                            cornerRadius = 28.dp,
+                            modifier = Modifier
+                                .fillMaxWidth(0.9f)
+                                .aspectRatio(1f)
+                                .offset { IntOffset(coverSwipeX.value.roundToInt(), 0) }
+                                .graphicsLayer {
+                                    rotationZ = (coverSwipeX.value / 45f).coerceIn(-10f, 10f)
+                                    val scale = if (playerState.playing) 1f else 0.93f
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .pointerInput(targetUri, skipDistancePx) {
+                                    detectHorizontalDragGestures(
+                                        onDragCancel = {
+                                            scope.launch {
+                                                coverSwipeX.animateTo(
+                                                    0f,
+                                                    MystifyMotion.motionSpec(MystifyMotion.PlayfulSpring, reduced),
+                                                )
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val dx = coverSwipeX.value
+                                            scope.launch {
+                                                when {
+                                                    dx < -skipDistancePx -> onNext()
+                                                    dx > skipDistancePx -> onPrevious()
+                                                }
+                                                coverSwipeX.animateTo(
+                                                    0f,
+                                                    MystifyMotion.motionSpec(MystifyMotion.PlayfulSpring, reduced),
+                                                )
+                                            }
+                                        },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            scope.launch { coverSwipeX.snapTo(coverSwipeX.value + dragAmount) }
+                                        },
+                                    )
+                                },
                         )
                     }
-                    Spacer(Modifier.size(36.dp))
-                }
-
-                Spacer(Modifier.weight(0.6f))
-
-                // Swipeable Cover Art with spring tilt & settle
-                AnimatedContent(
-                    targetState = track.uri,
-                    transitionSpec = {
-                        (fadeIn(tween(260)) + scaleIn(initialScale = 0.92f)) togetherWith
-                            (fadeOut(tween(180)) + scaleOut(targetScale = 1.04f))
-                    },
-                    label = "coverTransition",
-                ) { _ ->
-                    ArtworkImage(
-                        url = artUrl,
-                        contentDescription = track.title,
-                        cornerRadius = 28.dp,
-                        modifier = Modifier
-                            .fillMaxWidth(0.9f)
-                            .aspectRatio(1f)
-                            .offset { IntOffset(coverSwipeX.value.roundToInt(), 0) }
-                            .graphicsLayer {
-                                rotationZ = (coverSwipeX.value / 45f).coerceIn(-10f, 10f)
-                                val scale = if (playerState.playing) 1f else 0.93f
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .pointerInput(track.uri) {
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        val dx = coverSwipeX.value
-                                        scope.launch {
-                                            when {
-                                                dx < -160f -> onNext()
-                                                dx > 160f -> onPrevious()
-                                            }
-                                            coverSwipeX.animateTo(
-                                                0f,
-                                                MystifyMotion.motionSpec(MystifyMotion.PlayfulSpring, reduced),
-                                            )
-                                        }
-                                    },
-                                    onHorizontalDrag = { _, dragAmount ->
-                                        scope.launch { coverSwipeX.snapTo(coverSwipeX.value + dragAmount) }
-                                    },
-                                )
-                            },
-                    )
-                }
 
                 Spacer(Modifier.weight(0.7f))
 
@@ -592,6 +636,7 @@ fun NowPlayingOverlay(
                 }
 
                 Spacer(Modifier.weight(0.35f))
+                }
             }
         }
     }

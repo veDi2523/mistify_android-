@@ -69,4 +69,21 @@ class ModelsTest {
         val encoded = commandJson.encodeToString(cmd)
         assertEquals("""{"type":"SeekMs","ms":12345}""", encoded)
     }
+
+    @Test
+    fun playerStateWithErrorFieldDecodesAsSuccess() {
+        val raw = """{"nowPlaying":null,"playing":false,"error":"stream timeout"}"""
+        val res = decodeBridgeResult<PlayerStateDto>(raw, json)
+        assertTrue("expected Success but got $res", res is BridgeResult.Success)
+        assertEquals("stream timeout", (res as BridgeResult.Success).data.error)
+    }
+
+    @Test
+    fun playTrackCommandIncludesPlaycountField() {
+        val cmd: PlayerCommandDto = PlayerCommandDto.PlayTrack(
+            track = TrackDto(uri = "spotify:track:1", title = "Song"),
+        )
+        val encoded = commandJson.encodeToString(cmd)
+        assertTrue("expected playcount key in $encoded", encoded.contains("\"playcount\":"))
+    }
 }

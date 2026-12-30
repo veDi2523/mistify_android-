@@ -118,10 +118,25 @@ class AppViewModel(
     private val _palette = MutableStateFlow(MystifyPalettes.Aurora)
     val palette: StateFlow<MystifyPalette> = _palette.asStateFlow()
 
+    private val _commandError = MutableStateFlow<String?>(null)
+    val commandError: StateFlow<String?> = _commandError.asStateFlow()
+
+    private var loginStartJob: Job? = null
     private var loginPollJob: Job? = null
     private var searchJob: Job? = null
+    private var detailJob: Job? = null
+
+    fun onEngineInitFailed(message: String) {
+        _authState.value = AuthState.Error(message)
+    }
+
+    fun clearCommandError() {
+        _commandError.value = null
+    }
 
     fun bootstrap() {
+        val current = _authState.value
+        if (current is AuthState.SignedIn || current is AuthState.AwaitingCode) return
         viewModelScope.launch {
             _authState.value = AuthState.Checking
             when (val res = data.getSessionInfo()) {
@@ -135,15 +150,16 @@ class AppViewModel(
                     }
                 }
                 is BridgeResult.Failure -> {
-                    _authState.value = AuthState.SignedOut
+                    _authState.value = AuthState.Error(res.message)
                 }
             }
         }
     }
 
     fun startDeviceLogin(onOpenUrl: (String) -> Unit) {
+        if (loginStartJob?.isActive == true || _authState.value is AuthState.AwaitingCode) return
         loginPollJob?.cancel()
-        viewModelScope.launch {
+        loginStartJob = viewModelScope.launch {
             when (val res = data.startDeviceLogin()) {
                 is BridgeResult.Success -> {
                     val code = res.data
@@ -195,14 +211,21 @@ class AppViewModel(
     }
 
     fun cancelLogin() {
+        loginStartJob?.cancel()
         loginPollJob?.cancel()
         _authState.value = AuthState.SignedOut
     }
 
     fun logout() {
+        loginStartJob?.cancel()
         loginPollJob?.cancel()
+        searchJob?.cancel()
+        detailJob?.cancel()
         viewModelScope.launch {
             data.logout()
+            _searchQuery.value = ""
+            _likedUris.value = emptySet()
+            _commandError.value = null
             _homeState.value = UiState.Idle
             _libraryState.value = UiState.Idle
             _searchState.value = UiState.Idle
@@ -254,7 +277,8 @@ class AppViewModel(
     }
 
     fun openDetail(uri: String) {
-        viewModelScope.launch {
+        detailJob?.cancel()
+        detailJob = viewModelScope.launch {
             _detailState.value = UiState.Loading
             _detailState.value = when {
                 uri == "liked" || uri.contains(":collection") -> {
@@ -301,41 +325,46 @@ class AppViewModel(
         }
     }
 
+    private fun dispatchCommand(cmd: PlayerCommandDto) {
+        viewModelScope.launch {
+            val res = data.sendCommand(cmd)
+            if (res is BridgeResult.Failure) {
+                _commandError.value = res.message
+            }
+        }
+    }
+
     fun playContext(label: String, uri: String, tracks: List<TrackDto>, start: Int) {
         if (tracks.isEmpty()) return
-        viewModelScope.launch {
-            data.sendCommand(PlayerCommandDto.PlayContext(label, uri, tracks, start))
-        }
+        dispatchCommand(PlayerCommandDto.PlayContext(label, uri, tracks, start))
     }
 
     fun playTrack(track: TrackDto) {
-        viewModelScope.launch {
-            data.sendCommand(PlayerCommandDto.PlayTrack(track))
-        }
+        dispatchCommand(PlayerCommandDto.PlayTrack(track))
     }
 
     fun togglePause() {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.TogglePause) }
+        dispatchCommand(PlayerCommandDto.TogglePause)
     }
 
     fun next() {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.Next) }
+        dispatchCommand(PlayerCommandDto.Next)
     }
 
     fun previous() {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.Previous) }
+        dispatchCommand(PlayerCommandDto.Previous)
     }
 
     fun seekMs(ms: Long) {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.SeekMs(ms.coerceAtLeast(0L))) }
+        dispatchCommand(PlayerCommandDto.SeekMs(ms.coerceAtLeast(0L)))
     }
 
     fun toggleShuffle() {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.ToggleShuffle) }
+        dispatchCommand(PlayerCommandDto.ToggleShuffle)
     }
 
     fun cycleRepeat() {
-        viewModelScope.launch { data.sendCommand(PlayerCommandDto.CycleRepeat) }
+        dispatchCommand(PlayerCommandDto.CycleRepeat)
     }
 
     fun togglePalettePreset() {

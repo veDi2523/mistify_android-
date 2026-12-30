@@ -212,7 +212,7 @@ fun DetailScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                items(artistAlbums, key = { it.uri }) { card ->
+                                items(artistAlbums.withIndex().toList(), key = { (idx, c) -> "${c.uri}_$idx" }) { (_, card) ->
                                     ShelfCard(card = card, onClick = { onOpenCard(card) })
                                 }
                             }

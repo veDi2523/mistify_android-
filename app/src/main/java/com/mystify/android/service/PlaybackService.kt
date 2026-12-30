@@ -8,7 +8,6 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -43,6 +42,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var audioManager: AudioManager
     private var wakeLock: PowerManager.WakeLock? = null
     private var noisyReceiverRegistered = false
+    private var hasAudioFocus = false
 
     private val focusRequest: AudioFocusRequest by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -54,9 +54,7 @@ class PlaybackService : MediaSessionService() {
             )
             .setOnAudioFocusChangeListener { change ->
                 if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                    if (RustBridge.playerState.value.playing) {
-                        serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.TogglePause) }
-                    }
+                    serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.Pause) }
                 }
             }
             .build()
@@ -65,9 +63,7 @@ class PlaybackService : MediaSessionService() {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                if (RustBridge.playerState.value.playing) {
-                    serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.TogglePause) }
-                }
+                serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.Pause) }
             }
         }
     }
@@ -93,8 +89,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun syncSystemPlaybackState(playing: Boolean) {
         if (playing) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioManager.requestAudioFocus(focusRequest)
+            if (!hasAudioFocus) {
+                hasAudioFocus = audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             }
             registerNoisyIfNeeded()
             if (wakeLock?.isHeld == false) {
@@ -102,6 +98,10 @@ class PlaybackService : MediaSessionService() {
             }
         } else {
             unregisterNoisyIfNeeded()
+            if (hasAudioFocus) {
+                runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
+                hasAudioFocus = false
+            }
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
@@ -129,8 +129,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         unregisterNoisyIfNeeded()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (hasAudioFocus) {
             runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
+            hasAudioFocus = false
         }
         if (wakeLock?.isHeld == true) {
             wakeLock?.release()
@@ -216,8 +217,12 @@ private class RustSessionPlayer(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady != lastState.playing) {
-            scope.launch { RustBridge.sendCommand(PlayerCommandDto.TogglePause) }
+        scope.launch {
+            if (playWhenReady) {
+                if (!lastState.playing) RustBridge.sendCommand(PlayerCommandDto.TogglePause)
+            } else {
+                RustBridge.sendCommand(PlayerCommandDto.Pause)
+            }
         }
         return Futures.immediateVoidFuture()
     }
@@ -253,7 +258,12 @@ private class RustSessionPlayer(
     }
 
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
-        scope.launch { RustBridge.sendCommand(PlayerCommandDto.CycleRepeat) }
+        val mode = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> "track"
+            Player.REPEAT_MODE_ALL -> "context"
+            else -> "off"
+        }
+        scope.launch { RustBridge.sendCommand(PlayerCommandDto.SetRepeat(mode)) }
         return Futures.immediateVoidFuture()
     }
 

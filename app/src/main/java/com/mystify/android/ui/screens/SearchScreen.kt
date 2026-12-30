@@ -131,43 +131,55 @@ fun SearchScreen(
             }
             is UiState.Ready -> {
                 val results = state.data
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (results.tracks.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Songs",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = palette.text,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                            )
-                        }
-                        items(results.tracks.take(12), key = { it.uri }) { track ->
-                            TrackRow(
-                                track = track,
-                                isPlaying = track.uri == playingTrackUri,
-                                liked = track.uri in likedUris,
-                                onClick = { onTrackClick(track) },
-                                onToggleLike = { onToggleLike(track.uri) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
+                val hasAny = results.tracks.isNotEmpty() || results.artists.isNotEmpty() ||
+                    results.albums.isNotEmpty() || results.playlists.isNotEmpty()
+                if (!hasAny) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No results for \"$query\"",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.muted,
+                        )
                     }
-                    if (results.artists.isNotEmpty()) {
-                        item {
-                            SearchCardShelf("Artists", results.artists, onCardClick)
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (results.tracks.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "Songs",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = palette.text,
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                )
+                            }
+                            items(results.tracks.take(12).withIndex().toList(), key = { (idx, t) -> "${t.uri}_$idx" }) { (_, track) ->
+                                TrackRow(
+                                    track = track,
+                                    isPlaying = track.uri == playingTrackUri,
+                                    liked = track.uri in likedUris,
+                                    onClick = { onTrackClick(track) },
+                                    onToggleLike = { onToggleLike(track.uri) },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
                         }
-                    }
-                    if (results.albums.isNotEmpty()) {
-                        item {
-                            SearchCardShelf("Albums", results.albums, onCardClick)
+                        if (results.artists.isNotEmpty()) {
+                            item {
+                                SearchCardShelf("Artists", results.artists, onCardClick)
+                            }
                         }
-                    }
-                    if (results.playlists.isNotEmpty()) {
-                        item {
-                            SearchCardShelf("Playlists", results.playlists, onCardClick)
+                        if (results.albums.isNotEmpty()) {
+                            item {
+                                SearchCardShelf("Albums", results.albums, onCardClick)
+                            }
+                        }
+                        if (results.playlists.isNotEmpty()) {
+                            item {
+                                SearchCardShelf("Playlists", results.playlists, onCardClick)
+                            }
                         }
                     }
                 }
@@ -195,7 +207,7 @@ private fun SearchCardShelf(
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(cards, key = { it.uri.ifBlank { it.title } }) { card ->
+            items(cards.withIndex().toList(), key = { (idx, c) -> "${c.uri.ifBlank { c.title }}_$idx" }) { (_, card) ->
                 ShelfCard(card = card, onClick = { onCardClick(card) })
             }
         }
