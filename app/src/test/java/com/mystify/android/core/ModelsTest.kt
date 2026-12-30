@@ -86,4 +86,12 @@ class ModelsTest {
         val encoded = commandJson.encodeToString(cmd)
         assertTrue("expected playcount key in $encoded", encoded.contains("\"playcount\":"))
     }
+
+    @Test
+    fun trackEncodingForLyricsIncludesAllRequiredRustFields() {
+        val encoded = commandJson.encodeToString(TrackDto(uri = "spotify:track:abc", title = "Test"))
+        for (field in listOf("uri", "title", "artists", "artist_names", "album", "duration_ms", "art", "color", "playable", "explicit", "track_number", "disc_number", "playcount")) {
+            assertTrue("missing $field in $encoded", encoded.contains("\"$field\":"))
+        }
+    }
 }

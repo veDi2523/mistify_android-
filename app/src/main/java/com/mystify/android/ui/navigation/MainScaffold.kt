@@ -92,6 +92,7 @@ private enum class ActiveSheet {
     Devices,
     LocalMusic,
     Stats,
+    AddToPlaylist,
 }
 
 @Composable
@@ -120,7 +121,9 @@ fun MainScaffold(
     val detailState by viewModel.detailState.collectAsState()
     val playerState by viewModel.playerState.collectAsState()
     val likedUris by viewModel.likedUris.collectAsState()
+    val savedLibraryUris by viewModel.savedLibraryUris.collectAsState()
     val commandError by viewModel.commandError.collectAsState()
+    val statusBanner by viewModel.statusBanner.collectAsState()
     val lyricsState by viewModel.lyricsState.collectAsState()
     val lyricsOffsets by viewModel.lyricsOffsets.collectAsState()
     val eqConfig by viewModel.eqConfig.collectAsState()
@@ -135,6 +138,19 @@ fun MainScaffold(
     var activeTab by remember { mutableStateOf(MainTab.Home) }
     var activeDetailUri by remember { mutableStateOf<String?>(null) }
     var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
+    var pendingPlaylistTrack by remember { mutableStateOf<TrackDto?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(activeSheet, playerState.nowPlaying?.uri) {
+        if (activeSheet == ActiveSheet.Lyrics && playerState.nowPlaying != null) {
+            viewModel.loadLyricsForCurrent()
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(statusBanner) {
+        if (statusBanner != null) {
+            kotlinx.coroutines.delay(2400L)
+            viewModel.clearStatusBanner()
+        }
+    }
 
     val expansion = remember { Animatable(0f) }
     val reduced = LocalReducedMotion.current
@@ -182,6 +198,7 @@ fun MainScaffold(
                         state = detailState,
                         playingTrackUri = playerState.nowPlaying?.uri,
                         likedUris = likedUris,
+                        savedLibraryUris = savedLibraryUris,
                         onBack = { activeDetailUri = null },
                         onRetry = { viewModel.openDetail(detailUri) },
                         onPlayTracks = { label, uri, tracks, start ->
@@ -193,6 +210,11 @@ fun MainScaffold(
                             viewModel.playContext(label, uri, tracks.shuffled(), 0)
                         },
                         onToggleLike = viewModel::toggleLike,
+                        onToggleSaveEntity = viewModel::toggleSaveEntity,
+                        onAddToPlaylist = { track ->
+                            pendingPlaylistTrack = track
+                            activeSheet = ActiveSheet.AddToPlaylist
+                        },
                         onOpenCard = openCard,
                         bottomPadding = PaddingValues(bottom = bottomClearance),
                     )
@@ -217,6 +239,10 @@ fun MainScaffold(
                             },
                             onCardClick = openCard,
                             onToggleLike = viewModel::toggleLike,
+                            onAddToPlaylist = { track ->
+                                pendingPlaylistTrack = track
+                                activeSheet = ActiveSheet.AddToPlaylist
+                            },
                             bottomPadding = PaddingValues(bottom = bottomClearance),
                         )
                         MainTab.Library -> LibraryScreen(
@@ -244,6 +270,23 @@ fun MainScaffold(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val bannerMsg = statusBanner
+                if (bannerMsg != null) {
+                    GlassSurface(
+                        cornerRadius = 16.dp,
+                        tintAlpha = 0.80f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(onClick = viewModel::clearStatusBanner),
+                    ) {
+                        Text(
+                            text = bannerMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.accent,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                    }
+                }
                 val errMsg = commandError
                 if (errMsg != null) {
                     GlassSurface(
@@ -324,6 +367,12 @@ fun MainScaffold(
                     activeSheet = ActiveSheet.Queue
                 },
                 onOpenDevices = { activeSheet = ActiveSheet.Devices },
+                onAddToPlaylist = {
+                    playerState.nowPlaying?.let { track ->
+                        pendingPlaylistTrack = track
+                        activeSheet = ActiveSheet.AddToPlaylist
+                    }
+                },
             )
         }
 
@@ -357,8 +406,30 @@ fun MainScaffold(
                     positionProvider = viewModel::positionMs,
                     onAdjustOffset = { delta -> viewModel.adjustLyricOffset(currentUri, delta) },
                     onSeekMs = viewModel::seekMs,
+                    onRetry = viewModel::loadLyricsForCurrent,
                     onDismiss = { activeSheet = null },
                 )
+                ActiveSheet.AddToPlaylist -> {
+                    val track = pendingPlaylistTrack ?: playerState.nowPlaying
+                    val playlists = (libraryState as? com.mystify.android.ui.state.UiState.Ready)?.data?.items
+                        ?.filter { it.kind.equals("Playlist", ignoreCase = true) || it.uri.startsWith("spotify:playlist:") }
+                        .orEmpty()
+                    if (track != null) {
+                        com.mystify.android.ui.screens.AddToPlaylistSheet(
+                            track = track,
+                            playlists = playlists,
+                            onSelectPlaylist = { playlistUri, playlistName ->
+                                viewModel.addTrackToPlaylist(playlistUri, playlistName, track.uri)
+                                activeSheet = null
+                            },
+                            onCreatePlaylist = { name ->
+                                viewModel.createPlaylistAndAdd(name, track.uri)
+                                activeSheet = null
+                            },
+                            onDismiss = { activeSheet = null },
+                        )
+                    }
+                }
                 ActiveSheet.Equalizer -> EqualizerSheet(
                     eqConfig = eqConfig,
                     selectedPreset = eqPresetIdx,

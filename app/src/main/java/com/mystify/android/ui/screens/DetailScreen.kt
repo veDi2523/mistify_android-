@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,11 +55,14 @@ fun DetailScreen(
     state: UiState<DetailPayload>,
     playingTrackUri: String?,
     likedUris: Set<String>,
+    savedLibraryUris: Set<String> = emptySet(),
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onPlayTracks: (label: String, uri: String, tracks: List<TrackDto>, start: Int) -> Unit,
     onShufflePlay: (label: String, uri: String, tracks: List<TrackDto>) -> Unit,
     onToggleLike: (String) -> Unit,
+    onToggleSaveEntity: (String) -> Unit = {},
+    onAddToPlaylist: (TrackDto) -> Unit = {},
     onOpenCard: (CardDto) -> Unit,
     bottomPadding: PaddingValues,
 ) {
@@ -86,7 +91,8 @@ fun DetailScreen(
                 }
             }
             is UiState.Ready -> {
-                val (title, subtitle, artUrl, contextUri, tracks, artistAlbums) = when (val payload = state.data) {
+                val payload = state.data
+                val (title, subtitle, artUrl, contextUri, tracks, artistAlbums) = when (payload) {
                     is DetailPayload.Playlist -> DetailHeader(
                         payload.page.title,
                         payload.page.description.ifBlank { payload.page.owner },
@@ -112,6 +118,8 @@ fun DetailScreen(
                         payload.page.albums + payload.page.singles,
                     )
                 }
+                val canSaveEntity = contextUri.isNotBlank() && contextUri != "liked" && !contextUri.contains(":collection")
+                val isEntitySaved = contextUri in savedLibraryUris
 
                 LazyColumn(
                     state = listState,
@@ -128,7 +136,7 @@ fun DetailScreen(
                             ArtworkImage(
                                 url = artUrl,
                                 contentDescription = title,
-                                round = state.data is DetailPayload.Artist,
+                                round = payload is DetailPayload.Artist,
                                 cornerRadius = 24.dp,
                                 modifier = Modifier
                                     .width(220.dp)
@@ -182,6 +190,39 @@ fun DetailScreen(
                                         )
                                     }
                                 }
+                                if (canSaveEntity) {
+                                    if (payload is DetailPayload.Artist) {
+                                        GlassSurface(
+                                            shape = CircleShape,
+                                            tintAlpha = if (isEntitySaved) 0.78f else 0.52f,
+                                            modifier = Modifier.springClickable { onToggleSaveEntity(contextUri) },
+                                        ) {
+                                            Text(
+                                                text = if (isEntitySaved) "Following" else "Follow",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (isEntitySaved) palette.accent else palette.text,
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
+                                            )
+                                        }
+                                    } else {
+                                        GlassSurface(
+                                            shape = CircleShape,
+                                            tintAlpha = 0.55f,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .springClickable { onToggleSaveEntity(contextUri) },
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (isEntitySaved) androidx.compose.material.icons.Icons.Rounded.Favorite else androidx.compose.material.icons.Icons.Rounded.FavoriteBorder,
+                                                    contentDescription = if (isEntitySaved) "Remove from library" else "Save to library",
+                                                    tint = if (isEntitySaved) palette.accent else palette.text,
+                                                    modifier = Modifier.size(22.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(18.dp))
                         }
@@ -194,6 +235,7 @@ fun DetailScreen(
                             liked = track.uri in likedUris,
                             onClick = { onPlayTracks(title, contextUri, tracks, idx) },
                             onToggleLike = { onToggleLike(track.uri) },
+                            onAddToPlaylist = { onAddToPlaylist(track) },
                             modifier = Modifier.animateItem(),
                         )
                     }

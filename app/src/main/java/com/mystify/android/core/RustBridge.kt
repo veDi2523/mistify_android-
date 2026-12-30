@@ -141,12 +141,33 @@ object RustBridge {
 
     suspend fun loadLyrics(track: TrackDto): BridgeResult<LyricsDto> = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
-        decodeBridgeResult(nativeLoadLyrics(bridgeJson.encodeToString(track)))
+        decodeBridgeResult(nativeLoadLyrics(commandJson.encodeToString(track)))
+    }
+
+    suspend fun areInLibrary(uris: List<String>): BridgeResult<Map<String, Boolean>> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeAreInLibrary(bridgeJson.encodeToString(uris)))
+    }
+
+    suspend fun addToPlaylist(playlistUri: String, trackUri: String): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeAddToPlaylist(playlistUri, trackUri))
+    }
+
+    suspend fun createPlaylist(name: String, trackUri: String): BridgeResult<String> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        when (val res = decodeBridgeResult<kotlinx.serialization.json.JsonObject>(nativeCreatePlaylist(name, trackUri))) {
+            is BridgeResult.Success -> {
+                val uri = res.data["uri"]?.toString()?.trim('"').orEmpty()
+                if (uri.isNotBlank()) BridgeResult.Success(uri) else BridgeResult.Failure("Failed to create playlist")
+            }
+            is BridgeResult.Failure -> res
+        }
     }
 
     suspend fun setEq(config: EqConfigDto): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
-        decodeBridgeResult(nativeSetEq(bridgeJson.encodeToString(config)))
+        decodeBridgeResult(nativeSetEq(commandJson.encodeToString(config)))
     }
 
     suspend fun applyAudioSettings(settings: AudioSettingsDto): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
@@ -248,6 +269,15 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeLoadLyrics(trackJson: String): String
+
+    @JvmStatic
+    private external fun nativeAreInLibrary(urisJson: String): String
+
+    @JvmStatic
+    private external fun nativeAddToPlaylist(playlistUri: String, trackUri: String): String
+
+    @JvmStatic
+    private external fun nativeCreatePlaylist(name: String, trackUri: String): String
 
     @JvmStatic
     private external fun nativeSetEq(configJson: String): String

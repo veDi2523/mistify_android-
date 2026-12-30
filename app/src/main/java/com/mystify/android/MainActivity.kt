@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
             ?: "none"
         val s = viewModel.settings.value
         val info = buildString {
-            appendLine("Mystify Android v0.9.11")
+            appendLine("Mystify Android v0.9.12")
             appendLine("Android API: ${Build.VERSION.SDK_INT}")
             appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
             appendLine("Theme: ${viewModel.palette.value.id} (auto=${s.appearance.autoThemeMode}, bg=${s.appearance.backgroundSource})")

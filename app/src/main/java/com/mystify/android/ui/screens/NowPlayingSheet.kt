@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -230,6 +231,7 @@ fun NowPlayingOverlay(
     onOpenEq: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
     onOpenDevices: () -> Unit = {},
+    onAddToPlaylist: () -> Unit = {},
 ) {
     val track = playerState.nowPlaying ?: return
     val palette = LocalMystifyPalette.current
@@ -501,7 +503,20 @@ fun NowPlayingOverlay(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .springClickable(pressedScale = 0.85f, onClick = onAddToPlaylist),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = "Add to playlist",
+                            tint = palette.text,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(46.dp)

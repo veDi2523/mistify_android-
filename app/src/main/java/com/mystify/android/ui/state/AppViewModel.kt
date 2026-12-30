@@ -50,6 +50,9 @@ interface MystifyDataSource {
     suspend fun likeTracks(uris: List<String>, like: Boolean): BridgeResult<OkDto>
     suspend fun sendCommand(command: PlayerCommandDto): BridgeResult<OkDto>
     suspend fun loadLyrics(track: TrackDto): BridgeResult<LyricsDto> = BridgeResult.Failure("Not available")
+    suspend fun areInLibrary(uris: List<String>): BridgeResult<Map<String, Boolean>> = BridgeResult.Success(emptyMap())
+    suspend fun addToPlaylist(playlistUri: String, trackUri: String): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
+    suspend fun createPlaylist(name: String, trackUri: String): BridgeResult<String> = BridgeResult.Failure("Not available")
     suspend fun setEq(config: EqConfigDto): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
     suspend fun applyAudioSettings(settings: com.mystify.android.core.AudioSettingsDto): BridgeResult<OkDto> =
         BridgeResult.Success(OkDto(true))
@@ -77,6 +80,9 @@ object RustBridgeDataSource : MystifyDataSource {
     override suspend fun likeTracks(uris: List<String>, like: Boolean) = RustBridge.likeTracks(uris, like)
     override suspend fun sendCommand(command: PlayerCommandDto) = RustBridge.sendCommand(command)
     override suspend fun loadLyrics(track: TrackDto) = RustBridge.loadLyrics(track)
+    override suspend fun areInLibrary(uris: List<String>) = RustBridge.areInLibrary(uris)
+    override suspend fun addToPlaylist(playlistUri: String, trackUri: String) = RustBridge.addToPlaylist(playlistUri, trackUri)
+    override suspend fun createPlaylist(name: String, trackUri: String) = RustBridge.createPlaylist(name, trackUri)
     override suspend fun setEq(config: EqConfigDto) = RustBridge.setEq(config)
     override suspend fun applyAudioSettings(settings: com.mystify.android.core.AudioSettingsDto) =
         RustBridge.applyAudioSettings(settings)
@@ -139,11 +145,17 @@ class AppViewModel(
     private val _likedUris = MutableStateFlow<Set<String>>(emptySet())
     val likedUris: StateFlow<Set<String>> = _likedUris.asStateFlow()
 
+    private val _savedLibraryUris = MutableStateFlow<Set<String>>(emptySet())
+    val savedLibraryUris: StateFlow<Set<String>> = _savedLibraryUris.asStateFlow()
+
     private val _palette = MutableStateFlow(MystifyPalettes.Aurora)
     val palette: StateFlow<MystifyPalette> = _palette.asStateFlow()
 
     private val _commandError = MutableStateFlow<String?>(null)
     val commandError: StateFlow<String?> = _commandError.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     private val _lyricsState = MutableStateFlow<UiState<LyricsDto>>(UiState.Idle)
     val lyricsState: StateFlow<UiState<LyricsDto>> = _lyricsState.asStateFlow()
@@ -352,24 +364,96 @@ class AppViewModel(
                 }
                 uri.startsWith("spotify:album:") -> {
                     when (val res = data.loadAlbum(uri)) {
-                        is BridgeResult.Success -> UiState.Ready(DetailPayload.Album(res.data))
+                        is BridgeResult.Success -> {
+                            checkEntityInLibrary(uri)
+                            UiState.Ready(DetailPayload.Album(res.data))
+                        }
                         is BridgeResult.Failure -> UiState.Error(res.message)
                     }
                 }
                 uri.startsWith("spotify:artist:") -> {
                     when (val res = data.loadArtist(uri)) {
-                        is BridgeResult.Success -> UiState.Ready(DetailPayload.Artist(res.data))
+                        is BridgeResult.Success -> {
+                            checkEntityInLibrary(uri)
+                            UiState.Ready(DetailPayload.Artist(res.data))
+                        }
                         is BridgeResult.Failure -> UiState.Error(res.message)
                     }
                 }
                 else -> {
                     when (val res = data.loadPlaylist(uri)) {
-                        is BridgeResult.Success -> UiState.Ready(DetailPayload.Playlist(res.data))
+                        is BridgeResult.Success -> {
+                            checkEntityInLibrary(uri)
+                            UiState.Ready(DetailPayload.Playlist(res.data))
+                        }
                         is BridgeResult.Failure -> UiState.Error(res.message)
                     }
                 }
             }
         }
+    }
+
+    private fun checkEntityInLibrary(uri: String) {
+        if (uri.isBlank() || uri == "liked" || uri.contains(":collection")) return
+        viewModelScope.launch {
+            val res = data.areInLibrary(listOf(uri))
+            if (res is BridgeResult.Success) {
+                val saved = res.data[uri] == true
+                _savedLibraryUris.update { if (saved) it + uri else it - uri }
+            }
+        }
+    }
+
+    fun toggleSaveEntity(uri: String) {
+        if (uri.isBlank()) return
+        val wasSaved = uri in _savedLibraryUris.value
+        val targetSaved = !wasSaved
+        _savedLibraryUris.update { if (targetSaved) it + uri else it - uri }
+        val isArtist = uri.startsWith("spotify:artist:")
+        viewModelScope.launch {
+            val res = data.likeTracks(listOf(uri), targetSaved)
+            if (res is BridgeResult.Failure) {
+                _savedLibraryUris.update { if (wasSaved) it + uri else it - uri }
+                _commandError.value = res.message
+            } else {
+                _statusBanner.value = when {
+                    isArtist && targetSaved -> "Following artist"
+                    isArtist -> "Unfollowed artist"
+                    targetSaved -> "Saved to library"
+                    else -> "Removed from library"
+                }
+                loadLibrary()
+            }
+        }
+    }
+
+    fun addTrackToPlaylist(playlistUri: String, playlistName: String, trackUri: String) {
+        viewModelScope.launch {
+            val res = data.addToPlaylist(playlistUri, trackUri)
+            if (res is BridgeResult.Success) {
+                _statusBanner.value = "Added to $playlistName"
+            } else if (res is BridgeResult.Failure) {
+                _commandError.value = res.message
+            }
+        }
+    }
+
+    fun createPlaylistAndAdd(name: String, trackUri: String) {
+        viewModelScope.launch {
+            when (val res = data.createPlaylist(name, trackUri)) {
+                is BridgeResult.Success -> {
+                    _statusBanner.value = "Created \"$name\" & added song"
+                    loadLibrary()
+                }
+                is BridgeResult.Failure -> {
+                    _commandError.value = res.message
+                }
+            }
+        }
+    }
+
+    fun clearStatusBanner() {
+        _statusBanner.value = null
     }
 
     fun toggleLike(uri: String) {

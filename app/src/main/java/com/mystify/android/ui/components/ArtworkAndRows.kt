@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -132,6 +133,7 @@ fun TrackRow(
     liked: Boolean,
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalMystifyPalette.current
@@ -172,10 +174,10 @@ fun TrackRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(38.dp)
                 .graphicsLayer {
                     scaleX = heartScale
                     scaleY = heartScale
@@ -187,8 +189,23 @@ fun TrackRow(
                 imageVector = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = if (liked) "Unlike" else "Like",
                 tint = if (liked) palette.accent else palette.muted,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(21.dp),
             )
+        }
+        if (onAddToPlaylist != null) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .springClickable(pressedScale = 0.85f, onClick = onAddToPlaylist),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlaylistAdd,
+                    contentDescription = "Add to playlist",
+                    tint = palette.muted,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
     }
 }

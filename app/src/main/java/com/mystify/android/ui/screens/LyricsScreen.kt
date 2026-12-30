@@ -61,6 +61,7 @@ fun LyricsSheet(
     positionProvider: () -> Long,
     onAdjustOffset: (Long) -> Unit,
     onSeekMs: (Long) -> Unit,
+    onRetry: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val palette = LocalMystifyPalette.current
@@ -68,7 +69,7 @@ fun LyricsSheet(
     val listState = rememberLazyListState()
     var posMs by remember { mutableLongStateOf(positionProvider()) }
 
-    LaunchedEffect(playing) {
+    LaunchedEffect(playing, trackTitle) {
         while (playing) {
             posMs = positionProvider()
             delay(80L)
@@ -167,24 +168,41 @@ fun LyricsSheet(
                     }
                 }
                 is UiState.Error -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(32.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(
                             text = lyricsState.message,
                             style = MaterialTheme.typography.bodyLarge,
                             color = palette.muted,
                             textAlign = TextAlign.Center,
                         )
+                        Spacer(Modifier.height(16.dp))
+                        GlassSurface(shape = CircleShape, tintAlpha = 0.6f, modifier = Modifier.springClickable(onClick = onRetry)) {
+                            Text("Retry", style = MaterialTheme.typography.labelMedium, color = palette.accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+                        }
                     }
                 }
                 is UiState.Ready -> {
                     val data = lyricsState.data
                     if (data.lines.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
                             Text(
                                 text = "No synced lyrics found for this track",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.muted,
+                                textAlign = TextAlign.Center,
                             )
+                            Spacer(Modifier.height(16.dp))
+                            GlassSurface(shape = CircleShape, tintAlpha = 0.6f, modifier = Modifier.springClickable(onClick = onRetry)) {
+                                Text("Retry", style = MaterialTheme.typography.labelMedium, color = palette.accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+                            }
                         }
                     } else {
                         val direction = if (data.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr

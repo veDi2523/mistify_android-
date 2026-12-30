@@ -340,13 +340,91 @@ pub fn get_player_state() -> Result<String, String> {
 pub fn load_lyrics(track_json: &str) -> Result<String, String> {
     let state = engine()?;
     let session = require_session()?;
-    let track: Track = serde_json::from_str(track_json).map_err(|e| format!("invalid track: {e}"))?;
     let api = ApiClient::from_session(&session);
-    let loaded = state
-        .rt
-        .block_on(lyrics::load_lyrics_with_track(&api, &track.uri, Some(&track)))
-        .map_err(|e| e.to_string())?;
+    let loaded = match serde_json::from_str::<Track>(track_json) {
+        Ok(track) => state
+            .rt
+            .block_on(lyrics::load_lyrics_with_track(&api, &track.uri, Some(&track)))
+            .map_err(|e| e.to_string())?,
+        Err(parse_err) => {
+            let v: serde_json::Value = serde_json::from_str(track_json)
+                .map_err(|e| format!("invalid track JSON: {e} ({parse_err})"))?;
+            let uri = v
+                .get("uri")
+                .and_then(|u| u.as_str())
+                .filter(|u| !u.trim().is_empty())
+                .ok_or_else(|| format!("missing track uri: {parse_err}"))?;
+            state
+                .rt
+                .block_on(lyrics::load_lyrics(&api, uri))
+                .map_err(|e| e.to_string())?
+        }
+    };
     serde_json::to_string(&loaded).map_err(|e| e.to_string())
+}
+
+pub fn are_in_library(uris_json: &str) -> Result<String, String> {
+    let state = engine()?;
+    let session = require_session()?;
+    let uris: Vec<String> = serde_json::from_str(uris_json).map_err(|e| e.to_string())?;
+    let api = ApiClient::from_session(&session);
+    let pairs = state
+        .rt
+        .block_on(actions::are_in_library(&api, &uris))
+        .map_err(|e| e.to_string())?;
+    let mut map = serde_json::Map::new();
+    for (uri, saved) in pairs {
+        map.insert(uri, serde_json::Value::Bool(saved));
+    }
+    Ok(serde_json::Value::Object(map).to_string())
+}
+
+pub fn add_to_playlist(playlist_uri: &str, track_uri: &str) -> Result<String, String> {
+    let state = engine()?;
+    let session = require_session()?;
+    let api = ApiClient::from_session(&session);
+    let items = vec![track_uri.to_string()];
+    state
+        .rt
+        .block_on(actions::add_to_playlist(
+            &api,
+            playlist_uri,
+            &items,
+            actions::PlaylistPosition::Bottom,
+            None,
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(ok_json())
+}
+
+pub fn create_playlist(name: &str, track_uri: &str) -> Result<String, String> {
+    let state = engine()?;
+    let session = require_session()?;
+    let username = session
+        .username()
+        .filter(|u| !u.trim().is_empty())
+        .ok_or_else(|| "Spotify username unavailable".to_string())?;
+    let api = ApiClient::from_session(&session);
+    let playlist_uri = state
+        .rt
+        .block_on(actions::create_playlist(
+            &api,
+            &username,
+            name.trim(),
+            actions::RootlistPosition::Top,
+        ))
+        .map_err(|e| e.to_string())?;
+    if !track_uri.trim().is_empty() {
+        let items = vec![track_uri.to_string()];
+        let _ = state.rt.block_on(actions::add_to_playlist(
+            &api,
+            &playlist_uri,
+            &items,
+            actions::PlaylistPosition::Bottom,
+            None,
+        ));
+    }
+    Ok(serde_json::json!({ "uri": playlist_uri }).to_string())
 }
 
 pub fn resolve_jam_link(input: &str) -> Result<String, String> {
@@ -726,6 +804,43 @@ mod jni_api {
     ) -> jstring {
         let t = jstr_to_string(&mut env, &track_json);
         let out = panic_guard::guard_json(|| load_lyrics(&t));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeAreInLibrary(
+        mut env: JNIEnv,
+        _class: JClass,
+        uris_json: JString,
+    ) -> jstring {
+        let u = jstr_to_string(&mut env, &uris_json);
+        let out = panic_guard::guard_json(|| are_in_library(&u));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeAddToPlaylist(
+        mut env: JNIEnv,
+        _class: JClass,
+        playlist_uri: JString,
+        track_uri: JString,
+    ) -> jstring {
+        let p = jstr_to_string(&mut env, &playlist_uri);
+        let t = jstr_to_string(&mut env, &track_uri);
+        let out = panic_guard::guard_json(|| add_to_playlist(&p, &t));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeCreatePlaylist(
+        mut env: JNIEnv,
+        _class: JClass,
+        name: JString,
+        track_uri: JString,
+    ) -> jstring {
+        let n = jstr_to_string(&mut env, &name);
+        let t = jstr_to_string(&mut env, &track_uri);
+        let out = panic_guard::guard_json(|| create_playlist(&n, &t));
         string_to_jstring(&env, out)
     }
 
