@@ -1,0 +1,11 @@
+.superpowers/
+app/src/main/jniLibs/
+rust/target/
+.gradle/
+app/build/
+build/
+keystore.properties
+*.jks
+*.keystore
+*.apk
+*.aab
