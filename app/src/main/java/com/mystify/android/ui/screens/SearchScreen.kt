@@ -1,0 +1,203 @@
+package com.mystify.android.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.dp
+import com.mystify.android.core.CardDto
+import com.mystify.android.core.SearchDataDto
+import com.mystify.android.core.TrackDto
+import com.mystify.android.ui.components.ErrorBanner
+import com.mystify.android.ui.components.GlassSurface
+import com.mystify.android.ui.components.ShelfCard
+import com.mystify.android.ui.components.TrackRow
+import com.mystify.android.ui.state.UiState
+import com.mystify.android.ui.theme.LocalMystifyPalette
+import com.mystify.android.ui.theme.springClickable
+
+@Composable
+fun SearchScreen(
+    query: String,
+    state: UiState<SearchDataDto>,
+    playingTrackUri: String?,
+    likedUris: Set<String>,
+    onQueryChange: (String) -> Unit,
+    onTrackClick: (TrackDto) -> Unit,
+    onCardClick: (CardDto) -> Unit,
+    onToggleLike: (String) -> Unit,
+    bottomPadding: PaddingValues,
+) {
+    val palette = LocalMystifyPalette.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Text(
+            text = "Search",
+            style = MaterialTheme.typography.displaySmall,
+            color = palette.text,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+        )
+        GlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            shape = CircleShape,
+            tintAlpha = 0.6f,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = palette.muted,
+                    modifier = Modifier.size(22.dp),
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Songs, artists, albums, playlists…",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.muted.copy(alpha = 0.7f),
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.text),
+                        cursorBrush = SolidColor(palette.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = palette.muted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .springClickable { onQueryChange("") },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        when (state) {
+            UiState.Idle -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Search Spotify's catalog",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = palette.muted,
+                    )
+                }
+            }
+            UiState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = palette.accent)
+                }
+            }
+            is UiState.Error -> {
+                ErrorBanner(message = state.message, onRetry = { onQueryChange(query) })
+            }
+            is UiState.Ready -> {
+                val results = state.data
+                LazyColumn(
+                    contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (results.tracks.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Songs",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.text,
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                            )
+                        }
+                        items(results.tracks.take(12), key = { it.uri }) { track ->
+                            TrackRow(
+                                track = track,
+                                isPlaying = track.uri == playingTrackUri,
+                                liked = track.uri in likedUris,
+                                onClick = { onTrackClick(track) },
+                                onToggleLike = { onToggleLike(track.uri) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
+                    if (results.artists.isNotEmpty()) {
+                        item {
+                            SearchCardShelf("Artists", results.artists, onCardClick)
+                        }
+                    }
+                    if (results.albums.isNotEmpty()) {
+                        item {
+                            SearchCardShelf("Albums", results.albums, onCardClick)
+                        }
+                    }
+                    if (results.playlists.isNotEmpty()) {
+                        item {
+                            SearchCardShelf("Playlists", results.playlists, onCardClick)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchCardShelf(
+    title: String,
+    cards: List<CardDto>,
+    onCardClick: (CardDto) -> Unit,
+) {
+    val palette = LocalMystifyPalette.current
+    Column(modifier = Modifier.padding(top = 8.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = palette.text,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(cards, key = { it.uri.ifBlank { it.title } }) { card ->
+                ShelfCard(card = card, onClick = { onCardClick(card) })
+            }
+        }
+    }
+}
