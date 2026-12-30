@@ -1,1 +1,6 @@
 .superpowers/
+app/src/main/jniLibs/
+rust/target/
+.gradle/
+app/build/
+build/

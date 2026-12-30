@@ -5,6 +5,7 @@ members = [
     "crates/mystify-core",
     "crates/mystify-audio",
     "crates/mystify-player",
+    "crates/mystify-android",
 ]
 
 [workspace.package]

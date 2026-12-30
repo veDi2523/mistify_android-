@@ -1,0 +1,21 @@
+[package]
+name = "mystify-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "mystify_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mystify-core = { path = "../mystify-core" }
+mystify-audio = { path = "../mystify-audio" }
+mystify-player = { path = "../mystify-player" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
