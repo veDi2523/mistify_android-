@@ -36,14 +36,16 @@ jobs:
         run: cd rust && ./build-android.sh arm64-v8a x86_64
 
       - name: Decode release keystore (if configured)
-        if: ${{ secrets.MYSTIFY_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.MYSTIFY_KEYSTORE_BASE64 }}
-        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mystify-release.jks"
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/mystify-release.jks"
+            echo "MYSTIFY_KEYSTORE_PATH=$RUNNER_TEMP/mystify-release.jks" >> "$GITHUB_ENV"
+          fi
 
       - name: Run unit tests & assemble APK
         env:
-          MYSTIFY_KEYSTORE_PATH: ${{ secrets.MYSTIFY_KEYSTORE_BASE64 != '' && format('{0}/mystify-release.jks', runner.temp) || '' }}
           MYSTIFY_KEYSTORE_PASSWORD: ${{ secrets.MYSTIFY_KEYSTORE_PASSWORD }}
           MYSTIFY_KEY_ALIAS: ${{ secrets.MYSTIFY_KEY_ALIAS }}
           MYSTIFY_KEY_PASSWORD: ${{ secrets.MYSTIFY_KEY_PASSWORD }}
