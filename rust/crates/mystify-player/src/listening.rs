@@ -45,6 +45,10 @@ struct Played {
 }
 
 impl Listening {
+    pub(super) fn clear_audible(&mut self) {
+        self.audible = None;
+    }
+
     pub(super) fn is_snoozed(&self, uri: &str) -> bool {
         self.snoozes.get(uri).is_some_and(|&until| {
             SystemTime::now()
@@ -1192,6 +1196,32 @@ mod tests {
         q.started(&back, false);
         assert_eq!(q.next_track(false).unwrap().title, "x");
         assert_eq!(q.next_track(false).unwrap().title, "b");
+    }
+
+    #[test]
+    fn previous_steps_backward_through_playlist_without_ping_pong() {
+        let mut q = QueueModel::new();
+        q.set_context(
+            "list".into(),
+            "spotify:playlist:l".into(),
+            vec![track("a"), track("b"), track("c"), track("d")],
+            3,
+        );
+        assert!(q.started(&track("d"), false));
+
+        for expected in ["c", "b", "a"] {
+            let prev = q.previous_track().expect("expected previous track");
+            assert_eq!(prev.title, expected);
+            assert!(q.started(&prev, false));
+        }
+        assert!(q.previous_track().is_none());
+
+        // Forward navigation after stepping all the way back must still work.
+        for expected in ["b", "c", "d"] {
+            let next = q.next_track(false).expect("expected next track");
+            assert_eq!(next.title, expected);
+            assert!(q.started(&next, false));
+        }
     }
 
     fn restored(played: Vec<Track>, shuffle: bool) -> Engine {

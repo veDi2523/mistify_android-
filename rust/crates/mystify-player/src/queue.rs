@@ -829,6 +829,16 @@ impl QueueModel {
         if let Some(track) = self.previous_played() {
             return Some(track);
         }
+        let prev = self.previous_context_fallback();
+        if prev.is_some() {
+            // Without clearing `audible`, started(prev) pushes the track we just
+            // stepped backward from onto `played`, trapping Previous in a loop.
+            self.listening.clear_audible();
+        }
+        prev
+    }
+
+    fn previous_context_fallback(&mut self) -> Option<Track> {
         self.listening.manual = false;
         let len = self.context_tracks.len();
         if len == 0 {
