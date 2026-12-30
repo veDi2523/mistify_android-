@@ -2,11 +2,15 @@ package com.mystify.android.ui.navigation
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,17 +48,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.mystify.android.core.AppLanguage
 import com.mystify.android.core.CardDto
+import com.mystify.android.core.I18n
+import com.mystify.android.core.StatsSummary
+import com.mystify.android.core.TrackDto
 import com.mystify.android.ui.components.GlassSurface
 import com.mystify.android.ui.components.LiquidBackground
 import com.mystify.android.ui.screens.DetailScreen
+import com.mystify.android.ui.screens.DevicesJamSheet
+import com.mystify.android.ui.screens.EqualizerSheet
 import com.mystify.android.ui.screens.HomeScreen
 import com.mystify.android.ui.screens.LibraryScreen
+import com.mystify.android.ui.screens.LocalMusicSheet
+import com.mystify.android.ui.screens.LyricsSheet
 import com.mystify.android.ui.screens.MorphingMiniPlayer
 import com.mystify.android.ui.screens.NowPlayingOverlay
+import com.mystify.android.ui.screens.QueueSheet
 import com.mystify.android.ui.screens.SearchScreen
+import com.mystify.android.ui.screens.SettingsThemesSheet
+import com.mystify.android.ui.screens.StatsSheet
 import com.mystify.android.ui.state.AppViewModel
 import com.mystify.android.ui.theme.LocalMystifyPalette
 import com.mystify.android.ui.theme.LocalReducedMotion
@@ -68,9 +84,30 @@ enum class MainTab(val label: String, val icon: ImageVector) {
     Library("Library", Icons.Rounded.LibraryMusic),
 }
 
+private enum class ActiveSheet {
+    Lyrics,
+    Equalizer,
+    Queue,
+    Settings,
+    Devices,
+    LocalMusic,
+    Stats,
+}
+
 @Composable
 fun MainScaffold(
     viewModel: AppViewModel,
+    activeLanguage: AppLanguage,
+    isOffline: Boolean,
+    hasAudioPermission: Boolean,
+    localTracks: List<TrackDto>,
+    statsSummary: StatsSummary,
+    onSelectLanguage: (String) -> Unit,
+    onRequestAudioPermission: () -> Unit,
+    onRescanLocalMusic: () -> Unit,
+    onRefreshStats: () -> Unit,
+    onClearStats: () -> Unit,
+    onCopyDebugInfo: () -> Unit,
     onEnsurePlaybackService: () -> Unit,
 ) {
     val homeState by viewModel.homeState.collectAsState()
@@ -82,24 +119,35 @@ fun MainScaffold(
     val playerState by viewModel.playerState.collectAsState()
     val likedUris by viewModel.likedUris.collectAsState()
     val commandError by viewModel.commandError.collectAsState()
+    val lyricsState by viewModel.lyricsState.collectAsState()
+    val lyricsOffsets by viewModel.lyricsOffsets.collectAsState()
+    val eqConfig by viewModel.eqConfig.collectAsState()
+    val eqPresetIdx by viewModel.eqPresetIndex.collectAsState()
+    val eqProMode by viewModel.eqProMode.collectAsState()
+    val queueItems by viewModel.queueItems.collectAsState()
+    val shuffleMode by viewModel.shuffleMode.collectAsState()
+    val smartCrossfade by viewModel.smartCrossfade.collectAsState()
+    val devicesStatus by viewModel.devicesStatus.collectAsState()
+    val palette by viewModel.palette.collectAsState()
 
     var activeTab by remember { mutableStateOf(MainTab.Home) }
     var activeDetailUri by remember { mutableStateOf<String?>(null) }
+    var activeSheet by remember { mutableStateOf<ActiveSheet?>(null) }
 
     val expansion = remember { Animatable(0f) }
     val reduced = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = expansion.value > 0.05f || activeDetailUri != null) {
-        if (expansion.value > 0.05f) {
-            scope.launch {
+    BackHandler(enabled = activeSheet != null || expansion.value > 0.05f || activeDetailUri != null) {
+        when {
+            activeSheet != null -> activeSheet = null
+            expansion.value > 0.05f -> scope.launch {
                 expansion.animateTo(
                     0f,
                     MystifyMotion.motionSpec(MystifyMotion.FluidSpring, reduced),
                 )
             }
-        } else {
-            activeDetailUri = null
+            else -> activeDetailUri = null
         }
     }
 
@@ -152,7 +200,7 @@ fun MainScaffold(
                             state = homeState,
                             onRetry = viewModel::loadHome,
                             onCardClick = openCard,
-                            onToggleTheme = viewModel::togglePalettePreset,
+                            onToggleTheme = { activeSheet = ActiveSheet.Settings },
                             bottomPadding = PaddingValues(bottom = bottomClearance),
                         )
                         MainTab.Search -> SearchScreen(
@@ -206,7 +254,7 @@ fun MainScaffold(
                         Text(
                             text = errMsg,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = androidx.compose.ui.graphics.Color(0xFFFFB4B4),
+                            color = Color(0xFFFFB4B4),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                         )
                     }
@@ -264,7 +312,117 @@ fun MainScaffold(
                 onToggleShuffle = viewModel::toggleShuffle,
                 onCycleRepeat = viewModel::cycleRepeat,
                 onToggleLike = { playerState.nowPlaying?.uri?.let(viewModel::toggleLike) },
+                onOpenLyrics = {
+                    viewModel.loadLyricsForCurrent()
+                    activeSheet = ActiveSheet.Lyrics
+                },
+                onOpenEq = { activeSheet = ActiveSheet.Equalizer },
+                onOpenQueue = {
+                    viewModel.refreshQueue()
+                    activeSheet = ActiveSheet.Queue
+                },
+                onOpenDevices = { activeSheet = ActiveSheet.Devices },
             )
+        }
+
+        // Phase 2 & 3 Modal Glass Sheets with spring slide-in/out
+        AnimatedVisibility(
+            visible = activeSheet != null,
+            enter = slideInVertically(
+                animationSpec = if (reduced) {
+                    androidx.compose.animation.core.snap()
+                } else {
+                    spring(dampingRatio = 0.82f, stiffness = 320f)
+                },
+                initialOffsetY = { it },
+            ) + fadeIn(tween(180)),
+            exit = slideOutVertically(
+                animationSpec = if (reduced) {
+                    androidx.compose.animation.core.snap()
+                } else {
+                    spring(dampingRatio = 0.85f, stiffness = 360f)
+                },
+                targetOffsetY = { it },
+            ) + fadeOut(tween(150)),
+        ) {
+            val currentUri = playerState.nowPlaying?.uri.orEmpty()
+            when (activeSheet) {
+                ActiveSheet.Lyrics -> LyricsSheet(
+                    trackTitle = playerState.nowPlaying?.title.orEmpty(),
+                    lyricsState = lyricsState,
+                    timingOffsetMs = lyricsOffsets[currentUri] ?: 0L,
+                    playing = playerState.playing,
+                    positionProvider = viewModel::positionMs,
+                    onAdjustOffset = { delta -> viewModel.adjustLyricOffset(currentUri, delta) },
+                    onSeekMs = viewModel::seekMs,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.Equalizer -> EqualizerSheet(
+                    eqConfig = eqConfig,
+                    selectedPreset = eqPresetIdx,
+                    proMode = eqProMode,
+                    playing = playerState.playing,
+                    spectrumReader = viewModel::readSpectrum,
+                    onTogglePro = viewModel::toggleEqProMode,
+                    onUpdateEq = viewModel::updateEq,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.Queue -> QueueSheet(
+                    items = queueItems,
+                    shuffleMode = shuffleMode,
+                    onSelectShuffleMode = viewModel::setShuffleMode,
+                    onPlayUpcoming = viewModel::playUpcoming,
+                    onMoveUpcoming = viewModel::moveUpcoming,
+                    onClearUpcoming = viewModel::clearUpcoming,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.Settings -> SettingsThemesSheet(
+                    selectedThemeId = palette.id,
+                    smartCrossfade = smartCrossfade,
+                    activeLanguage = activeLanguage,
+                    isOffline = isOffline,
+                    onSelectTheme = viewModel::selectTheme,
+                    onToggleCrossfade = viewModel::setSmartCrossfade,
+                    onSelectLanguage = onSelectLanguage,
+                    onOpenDevicesCast = { activeSheet = ActiveSheet.Devices },
+                    onOpenLocalMusic = {
+                        if (hasAudioPermission) onRescanLocalMusic()
+                        activeSheet = ActiveSheet.LocalMusic
+                    },
+                    onOpenStats = {
+                        onRefreshStats()
+                        activeSheet = ActiveSheet.Stats
+                    },
+                    onCopyDebugInfo = onCopyDebugInfo,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.Devices -> DevicesJamSheet(
+                    statusMessage = devicesStatus,
+                    onResolveJamLink = viewModel::resolveJamLink,
+                    onScanCastDevices = viewModel::scanCastSpeakers,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.LocalMusic -> LocalMusicSheet(
+                    tracks = localTracks,
+                    hasPermission = hasAudioPermission,
+                    playingTrackUri = playerState.nowPlaying?.uri,
+                    likedUris = likedUris,
+                    onRequestPermission = onRequestAudioPermission,
+                    onRescan = onRescanLocalMusic,
+                    onPlayTracks = { tracks, idx ->
+                        onEnsurePlaybackService()
+                        viewModel.playContext("Local Music", "spotify:local:all", tracks, idx)
+                    },
+                    onToggleLike = viewModel::toggleLike,
+                    onDismiss = { activeSheet = null },
+                )
+                ActiveSheet.Stats -> StatsSheet(
+                    summary = statsSummary,
+                    onClearHistory = onClearStats,
+                    onDismiss = { activeSheet = null },
+                )
+                null -> Unit
+            }
         }
     }
 }
@@ -293,7 +451,7 @@ private fun FloatingGlassBottomBar(
             val indicatorOffset by animateDpAsState(
                 targetValue = tabWidth * activeTab.ordinal,
                 animationSpec = MystifyMotion.motionSpec(
-                    androidx.compose.animation.core.spring(
+                    spring(
                         dampingRatio = MystifyMotion.SnappySpring.dampingRatio,
                         stiffness = MystifyMotion.SnappySpring.stiffness,
                     ),
@@ -322,13 +480,13 @@ private fun FloatingGlassBottomBar(
                     ) {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = tab.label,
+                            contentDescription = I18n.tr(tab.label),
                             tint = if (selected) palette.accent else palette.muted,
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = tab.label,
+                            text = I18n.tr(tab.label),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (selected) palette.accent else palette.muted,
                         )

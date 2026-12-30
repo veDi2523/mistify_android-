@@ -139,6 +139,47 @@ object RustBridge {
         }
     }
 
+    suspend fun loadLyrics(track: TrackDto): BridgeResult<LyricsDto> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeLoadLyrics(bridgeJson.encodeToString(track)))
+    }
+
+    suspend fun setEq(config: EqConfigDto): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeSetEq(bridgeJson.encodeToString(config)))
+    }
+
+    suspend fun getUpcomingQueue(): BridgeResult<List<UpcomingItemDto>> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeGetUpcomingQueue())
+    }
+
+    suspend fun resolveJamLink(link: String): BridgeResult<String> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        when (val res = decodeBridgeResult<kotlinx.serialization.json.JsonObject>(nativeResolveJamLink(link))) {
+            is BridgeResult.Success -> {
+                val tok = res.data["token"]?.toString()?.trim('"').orEmpty()
+                if (tok.isNotBlank()) BridgeResult.Success(tok) else BridgeResult.Failure("Invalid Jam link")
+            }
+            is BridgeResult.Failure -> res
+        }
+    }
+
+    suspend fun registerLocalFolders(folders: List<String>): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        when (val res = decodeBridgeResult<kotlinx.serialization.json.JsonObject>(
+            nativeRegisterLocalFolders(bridgeJson.encodeToString(folders)),
+        )) {
+            is BridgeResult.Success -> BridgeResult.Success(OkDto(ok = true))
+            is BridgeResult.Failure -> res
+        }
+    }
+
+    suspend fun scanCastSpeakers(): BridgeResult<List<CastSpeakerDto>> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeScanCastSpeakers())
+    }
+
     fun positionMs(): Long {
         if (!initialized) return 0L
         return nativeGetPositionMs()
@@ -199,6 +240,24 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeGetPlayerState(): String
+
+    @JvmStatic
+    private external fun nativeLoadLyrics(trackJson: String): String
+
+    @JvmStatic
+    private external fun nativeSetEq(configJson: String): String
+
+    @JvmStatic
+    private external fun nativeGetUpcomingQueue(): String
+
+    @JvmStatic
+    private external fun nativeResolveJamLink(link: String): String
+
+    @JvmStatic
+    private external fun nativeRegisterLocalFolders(foldersJson: String): String
+
+    @JvmStatic
+    private external fun nativeScanCastSpeakers(): String
 
     @JvmStatic
     private external fun nativeGetPositionMs(): Long
