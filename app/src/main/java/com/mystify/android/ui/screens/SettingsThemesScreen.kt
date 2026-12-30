@@ -97,6 +97,8 @@ fun SettingsThemesSheet(
     onOpenLocalMusic: () -> Unit,
     onOpenStats: () -> Unit,
     onCopyDebugInfo: () -> Unit,
+    currentFormatLabel: String = "",
+    onReloadCurrentTrack: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalMystifyPalette.current
@@ -170,6 +172,8 @@ fun SettingsThemesSheet(
                     when (tab) {
                         SettingsTab.Audio -> AudioTabContent(
                             audio = settings.audio,
+                            currentFormatLabel = currentFormatLabel,
+                            onReloadCurrentTrack = onReloadCurrentTrack,
                             onUpdate = onUpdateAudio,
                             onOpenEqualizer = onOpenEqualizer,
                         )
@@ -249,6 +253,8 @@ private fun SettingsTabBar(activeTab: SettingsTab, onSelect: (SettingsTab) -> Un
 @Composable
 private fun AudioTabContent(
     audio: AudioSettings,
+    currentFormatLabel: String,
+    onReloadCurrentTrack: (() -> Unit)?,
     onUpdate: ((AudioSettings) -> AudioSettings) -> Unit,
     onOpenEqualizer: () -> Unit,
 ) {
@@ -265,6 +271,21 @@ private fun AudioTabContent(
                 selectedIndex = qIdx,
                 onSelect = { idx -> onUpdate { it.copy(streamingQualityIndex = idx) } },
             )
+            if (currentFormatLabel.isNotBlank()) {
+                Text(
+                    text = "Playing now: $currentFormatLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalMystifyPalette.current.accent,
+                )
+            }
+            Text(
+                text = "320 kbps & Lossless FLAC require Spotify Premium (Free accounts cap at 160 kbps).",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalMystifyPalette.current.muted,
+            )
+            if (onReloadCurrentTrack != null) {
+                QuickNavPill("Reload current song at this quality", onReloadCurrentTrack, Modifier.fillMaxWidth())
+            }
         }
     }
 

@@ -63,11 +63,11 @@ data class AudioSettings(
         )
         val QUALITY_HINTS = listOf(
             "Matches network",
-            "24 kbps Ogg",
+            "96 kbps Ogg (lowest)",
             "96 kbps Ogg",
             "160 kbps Ogg",
-            "320 kbps Ogg",
-            "FLAC up to 24-bit",
+            "320 kbps Ogg (Premium)",
+            "FLAC up to 24-bit (Premium)",
         )
         val VOLUME_LEVELS = listOf("loud", "normal", "quiet")
         val SHUFFLE_MODES = listOf("random", "balanced", "fresh", "smart")

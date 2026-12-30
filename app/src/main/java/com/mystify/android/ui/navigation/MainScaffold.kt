@@ -473,6 +473,13 @@ fun MainScaffold(
                         activeSheet = ActiveSheet.Stats
                     },
                     onCopyDebugInfo = onCopyDebugInfo,
+                    currentFormatLabel = playerState.formatLabel,
+                    onReloadCurrentTrack = if (playerState.nowPlaying != null) {
+                        {
+                            onEnsurePlaybackService()
+                            viewModel.reloadCurrentTrack()
+                        }
+                    } else null,
                     onDismiss = { activeSheet = null },
                 )
                 ActiveSheet.Devices -> DevicesJamSheet(

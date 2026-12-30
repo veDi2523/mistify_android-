@@ -158,6 +158,9 @@ pub fn set_audio_quality(quality: AudioQuality) {
         if let Ok(mut cache) = shared_memory_cache().lock() {
             cache.clear();
         }
+        if let Ok(mut access) = shared_format_access().lock() {
+            access.refused.clear();
+        }
     }
 }
 

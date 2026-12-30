@@ -278,12 +278,12 @@ class MainActivity : ComponentActivity() {
             ?: "none"
         val s = viewModel.settings.value
         val info = buildString {
-            appendLine("Mystify Android v0.9.12")
+            appendLine("Mystify Android v0.9.13")
             appendLine("Android API: ${Build.VERSION.SDK_INT}")
             appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
             appendLine("Theme: ${viewModel.palette.value.id} (auto=${s.appearance.autoThemeMode}, bg=${s.appearance.backgroundSource})")
             appendLine("Layout: ${s.appearance.layoutMode} | Graphics: ${s.performance.graphicsQuality} | Energy: ${s.performance.energySaver}")
-            appendLine("Quality idx: ${s.audio.streamingQualityIndex} | Crossfade: ${s.audio.crossfadeEnabled} (${s.audio.crossfadeSecs}s) | Shuffle: ${s.audio.shuffleMode}")
+            appendLine("Quality idx: ${s.audio.streamingQualityIndex} | Format: ${viewModel.playerState.value.formatLabel.ifBlank { "none" }} | Crossfade: ${s.audio.crossfadeEnabled} (${s.audio.crossfadeSecs}s)")
             appendLine("Language: ${I18n.language.value.code}")
             appendLine("Offline: ${offlineMonitor.isOffline.value}")
             appendLine("Last crash: $crashLog")
@@ -315,6 +315,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         val intent = Intent(this, PlaybackService::class.java)
-        runCatching { startService(intent) }
+            .setAction(PlaybackService.ACTION_ENSURE_FOREGROUND)
+        runCatching { ContextCompat.startForegroundService(this, intent) }
+            .onFailure { runCatching { startService(intent) } }
     }
 }

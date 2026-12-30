@@ -532,11 +532,29 @@ class AppViewModel(
     }
 
     fun updateAudio(transform: (com.mystify.android.core.AudioSettings) -> com.mystify.android.core.AudioSettings) {
+        val prevQuality = _settings.value.audio.streamingQualityIndex
         val next = transform(_settings.value.audio).clamped()
         _settings.update { it.copy(audio = next) }
         _shuffleMode.value = next.shuffleMode
         _smartCrossfade.value = next.smartCrossfade
         pushAudioSettings()
+        if (next.streamingQualityIndex != prevQuality && playerState.value.nowPlaying != null) {
+            _statusBanner.value = "Quality set to ${com.mystify.android.core.AudioSettings.QUALITY_LABELS[next.streamingQualityIndex]} (applies next song)"
+        }
+    }
+
+    fun reloadCurrentTrack() {
+        val track = playerState.value.nowPlaying ?: return
+        val resumeMs = data.positionMs().coerceAtLeast(0L)
+        viewModelScope.launch {
+            data.applyAudioSettings(_settings.value.audio.toBridgeDto())
+            data.sendCommand(PlayerCommandDto.PlayTrack(track))
+            if (resumeMs > 2_000L) {
+                kotlinx.coroutines.delay(900L)
+                data.sendCommand(PlayerCommandDto.SeekMs(resumeMs))
+            }
+            _statusBanner.value = "Reloading stream…"
+        }
     }
 
     fun updateAppearance(transform: (com.mystify.android.core.AppearanceSettings) -> com.mystify.android.core.AppearanceSettings) {
