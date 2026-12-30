@@ -243,9 +243,11 @@ fun LibraryScreen(
 @Composable
 private fun LibraryGridItem(item: LibraryItemDto, onClick: () -> Unit) {
     val palette = LocalMystifyPalette.current
+    val settings = com.mystify.android.core.LocalMystifySettings.current
+    val coversOnly = settings.appearance.libraryCoversOnly
     Column(modifier = Modifier.springClickable(onClick = onClick)) {
         ArtworkImage(
-            url = item.art.pick(400),
+            url = item.art.pick(settings.artworkTargetPx(400)),
             contentDescription = item.name,
             round = item.kind.equals("Artist", ignoreCase = true),
             cornerRadius = palette.cardRadius,
@@ -253,21 +255,23 @@ private fun LibraryGridItem(item: LibraryItemDto, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f),
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = item.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = palette.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = item.subtitle.ifBlank { item.kind },
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!coversOnly) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = palette.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = item.subtitle.ifBlank { item.kind },
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

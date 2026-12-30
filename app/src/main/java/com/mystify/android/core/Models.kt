@@ -290,6 +290,21 @@ data class EqConfigDto(
 )
 
 @Serializable
+data class AudioSettingsDto(
+    val streamingQualityIndex: Int = 0,
+    val normalizeVolume: Boolean = true,
+    val volumeLevel: String = "normal",
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeSecs: Int = 5,
+    val smartCrossfade: Boolean = true,
+    val gaplessPlayback: Boolean = true,
+    val autoAdvance: Boolean = true,
+    val shuffleMode: String = "random",
+    val keepQueue: Boolean = false,
+    val pauseOnDisconnect: Boolean = true,
+)
+
+@Serializable
 data class CastSpeakerDto(
     val id: String = "",
     val name: String = "",

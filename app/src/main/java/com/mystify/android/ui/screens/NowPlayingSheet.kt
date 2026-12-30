@@ -238,14 +238,18 @@ fun NowPlayingOverlay(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
+    val settings = com.mystify.android.core.LocalMystifySettings.current
+    val useArtColors = settings.appearance.dynamicAccentFromArt &&
+        settings.performance.blurredArtwork &&
+        settings.performance.graphicsQuality != "off"
     var dynamicTop by remember { mutableStateOf(palette.bgTop) }
     var dynamicGlow by remember { mutableStateOf(palette.bgGlow) }
-    val artUrl = track.art.pick(640)
+    val artUrl = track.art.pick(settings.artworkTargetPx(640))
 
-    LaunchedEffect(artUrl, palette) {
+    LaunchedEffect(artUrl, palette, useArtColors) {
         dynamicTop = palette.bgTop
         dynamicGlow = palette.bgGlow
-        if (artUrl.isNullOrBlank()) return@LaunchedEffect
+        if (!useArtColors || artUrl.isNullOrBlank()) return@LaunchedEffect
         try {
             val loader = SingletonImageLoader.get(context)
             val request = ImageRequest.Builder(context)

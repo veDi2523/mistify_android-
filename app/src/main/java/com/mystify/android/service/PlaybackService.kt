@@ -63,7 +63,10 @@ class PlaybackService : MediaSessionService() {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.Pause) }
+                val shouldPause = context?.let { com.mystify.android.core.SettingsStore.shouldPauseOnDisconnect(it) } ?: true
+                if (shouldPause) {
+                    serviceScope.launch { RustBridge.sendCommand(PlayerCommandDto.Pause) }
+                }
             }
         }
     }

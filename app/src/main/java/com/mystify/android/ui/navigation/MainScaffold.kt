@@ -126,7 +126,7 @@ fun MainScaffold(
     val eqProMode by viewModel.eqProMode.collectAsState()
     val queueItems by viewModel.queueItems.collectAsState()
     val shuffleMode by viewModel.shuffleMode.collectAsState()
-    val smartCrossfade by viewModel.smartCrossfade.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val devicesStatus by viewModel.devicesStatus.collectAsState()
     val palette by viewModel.palette.collectAsState()
 
@@ -378,12 +378,16 @@ fun MainScaffold(
                 )
                 ActiveSheet.Settings -> SettingsThemesSheet(
                     selectedThemeId = palette.id,
-                    smartCrossfade = smartCrossfade,
+                    settings = settings,
                     activeLanguage = activeLanguage,
                     isOffline = isOffline,
                     onSelectTheme = viewModel::selectTheme,
-                    onToggleCrossfade = viewModel::setSmartCrossfade,
+                    onUpdateAudio = viewModel::updateAudio,
+                    onUpdateAppearance = viewModel::updateAppearance,
+                    onUpdatePerformance = viewModel::updatePerformance,
+                    onResetGlass = viewModel::resetGlass,
                     onSelectLanguage = onSelectLanguage,
+                    onOpenEqualizer = { activeSheet = ActiveSheet.Equalizer },
                     onOpenDevicesCast = { activeSheet = ActiveSheet.Devices },
                     onOpenLocalMusic = {
                         if (hasAudioPermission) onRescanLocalMusic()

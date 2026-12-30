@@ -71,10 +71,13 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
 fun shouldUseHardwareBlur(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= 31
 
 @Composable
-fun ProvideReducedMotion(content: @Composable () -> Unit) {
+fun ProvideReducedMotion(
+    forceReduce: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
-    val reduced = remember(context) { MystifyMotion.isReducedMotion(context) }
-    CompositionLocalProvider(LocalReducedMotion provides reduced, content = content)
+    val systemReduced = remember(context) { MystifyMotion.isReducedMotion(context) }
+    CompositionLocalProvider(LocalReducedMotion provides (systemReduced || forceReduce), content = content)
 }
 
 /**

@@ -75,10 +75,18 @@ fun EqualizerSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalMystifyPalette.current
+    val settings = com.mystify.android.core.LocalMystifySettings.current
+    val visualizerOn = settings.appearance.visualizerEnabled && settings.performance.graphicsQuality != "off"
+    val visualizerColorMode = settings.appearance.visualizerColorMode
+    val frameDelayMs = settings.effectiveFrameDelayMs().coerceAtLeast(16L)
     val bands = 24
     var spectrum by remember { mutableStateOf(FloatArray(bands)) }
 
-    LaunchedEffect(playing) {
+    LaunchedEffect(playing, visualizerOn, frameDelayMs) {
+        if (!visualizerOn) {
+            spectrum = FloatArray(bands)
+            return@LaunchedEffect
+        }
         val buf = FloatArray(bands)
         while (true) {
             if (playing) {
@@ -87,7 +95,7 @@ fun EqualizerSheet(
             } else {
                 spectrum = FloatArray(bands) { i -> spectrum[i] * 0.85f }
             }
-            delay(33L)
+            delay(frameDelayMs)
         }
     }
 
@@ -134,28 +142,34 @@ fun EqualizerSheet(
             }
 
             // Live FFT Spectrum Visualizer
-            GlassSurface(cornerRadius = 22.dp, tintAlpha = 0.48f, modifier = Modifier.fillMaxWidth()) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(92.dp)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    val barCount = spectrum.size
-                    val gap = 4.dp.toPx()
-                    val barW = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
-                    val brush = Brush.verticalGradient(
-                        colors = listOf(palette.accent, palette.accent.copy(alpha = 0.28f)),
-                    )
-                    spectrum.forEachIndexed { idx, level ->
-                        val h = (level.coerceIn(0f, 1f) * size.height).coerceAtLeast(3.dp.toPx())
-                        val x = idx * (barW + gap)
-                        drawRoundRect(
-                            brush = brush,
-                            topLeft = Offset(x, size.height - h),
-                            size = Size(barW, h),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-                        )
+            if (visualizerOn) {
+                GlassSurface(cornerRadius = 22.dp, tintAlpha = 0.48f, modifier = Modifier.fillMaxWidth()) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        val barCount = spectrum.size
+                        val gap = 4.dp.toPx()
+                        val barW = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(2f)
+                        spectrum.forEachIndexed { idx, level ->
+                            val barColor = when (visualizerColorMode) {
+                                "white" -> Color.White
+                                "rainbow" -> Color.hsv((idx.toFloat() / barCount) * 320f, 0.78f, 1f)
+                                else -> palette.accent
+                            }
+                            val h = (level.coerceIn(0f, 1f) * size.height).coerceAtLeast(3.dp.toPx())
+                            val x = idx * (barW + gap)
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(barColor, barColor.copy(alpha = 0.28f)),
+                                ),
+                                topLeft = Offset(x, size.height - h),
+                                size = Size(barW, h),
+                                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                            )
+                        }
                     }
                 }
             }

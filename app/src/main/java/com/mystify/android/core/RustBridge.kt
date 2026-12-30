@@ -149,6 +149,11 @@ object RustBridge {
         decodeBridgeResult(nativeSetEq(bridgeJson.encodeToString(config)))
     }
 
+    suspend fun applyAudioSettings(settings: AudioSettingsDto): BridgeResult<OkDto> = withContext(Dispatchers.IO) {
+        if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
+        decodeBridgeResult(nativeApplyAudioSettings(commandJson.encodeToString(settings)))
+    }
+
     suspend fun getUpcomingQueue(): BridgeResult<List<UpcomingItemDto>> = withContext(Dispatchers.IO) {
         if (!initialized) return@withContext BridgeResult.Failure("Engine not initialized")
         decodeBridgeResult(nativeGetUpcomingQueue())
@@ -246,6 +251,9 @@ object RustBridge {
 
     @JvmStatic
     private external fun nativeSetEq(configJson: String): String
+
+    @JvmStatic
+    private external fun nativeApplyAudioSettings(settingsJson: String): String
 
     @JvmStatic
     private external fun nativeGetUpcomingQueue(): String

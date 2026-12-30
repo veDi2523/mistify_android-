@@ -160,6 +160,61 @@ pub fn parse_eq_config(json: &str) -> Result<EqConfig, String> {
     })
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSettingsDto {
+    #[serde(default)]
+    pub streaming_quality_index: usize,
+    #[serde(default = "default_true")]
+    pub normalize_volume: bool,
+    #[serde(default = "default_normal")]
+    pub volume_level: String,
+    #[serde(default)]
+    pub crossfade_enabled: bool,
+    #[serde(default = "default_crossfade_secs")]
+    pub crossfade_secs: u8,
+    #[serde(default = "default_true")]
+    pub smart_crossfade: bool,
+    #[serde(default = "default_true")]
+    pub gapless_playback: bool,
+    #[serde(default = "default_true")]
+    pub auto_advance: bool,
+    #[serde(default = "default_random")]
+    pub shuffle_mode: String,
+    #[serde(default)]
+    pub keep_queue: bool,
+    #[serde(default = "default_true")]
+    pub pause_on_disconnect: bool,
+}
+
+fn default_normal() -> String {
+    "normal".to_string()
+}
+
+fn default_random() -> String {
+    "random".to_string()
+}
+
+fn default_crossfade_secs() -> u8 {
+    5
+}
+
+pub fn volume_level_lufs(level: &str) -> f32 {
+    match level.to_ascii_lowercase().as_str() {
+        "loud" => -11.0,
+        "quiet" => -19.0,
+        _ => -14.0,
+    }
+}
+
+pub fn parse_audio_settings(json: &str) -> Result<AudioSettingsDto, String> {
+    let mut dto: AudioSettingsDto =
+        serde_json::from_str(json).map_err(|e| format!("invalid audio settings: {e}"))?;
+    dto.streaming_quality_index = dto.streaming_quality_index.min(5);
+    dto.crossfade_secs = dto.crossfade_secs.clamp(1, 12);
+    Ok(dto)
+}
+
 pub fn log_band_edges(bands: usize) -> Vec<f32> {
     let min_hz = 32.0f32;
     let max_hz = 16_000.0f32;
@@ -395,5 +450,16 @@ mod tests {
         assert!(validate_authorized_username(None).is_err());
         assert!(validate_authorized_username(Some("")).is_err());
         assert_eq!(validate_authorized_username(Some("alice")).unwrap(), "alice");
+    }
+
+    #[test]
+    fn parse_audio_settings_clamps_and_maps_lufs() {
+        let raw = r#"{"streamingQualityIndex":99,"normalizeVolume":true,"volumeLevel":"loud","crossfadeEnabled":true,"crossfadeSecs":30,"smartCrossfade":false,"gaplessPlayback":true,"autoAdvance":false,"shuffleMode":"balanced","keepQueue":true,"pauseOnDisconnect":false}"#;
+        let s = parse_audio_settings(raw).unwrap();
+        assert_eq!(s.streaming_quality_index, 5);
+        assert_eq!(s.crossfade_secs, 12);
+        assert_eq!(volume_level_lufs(&s.volume_level), -11.0);
+        assert_eq!(volume_level_lufs("quiet"), -19.0);
+        assert_eq!(volume_level_lufs("normal"), -14.0);
     }
 }

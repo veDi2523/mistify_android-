@@ -410,6 +410,44 @@ pub fn set_eq(config_json: &str) -> Result<String, String> {
     Ok(ok_json())
 }
 
+pub fn apply_audio_settings(settings_json: &str) -> Result<String, String> {
+    let state = engine()?;
+    let s = dto::parse_audio_settings(settings_json)?;
+    let quality = mystify_core::spclient::AudioQuality::from_index(s.streaming_quality_index);
+    mystify_core::spclient::set_audio_quality(quality);
+
+    if let Some(player) = state.player.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        let lufs = if s.normalize_volume {
+            Some(dto::volume_level_lufs(&s.volume_level))
+        } else {
+            None
+        };
+        player.set_level(lufs);
+
+        let crossfade_ms = if s.crossfade_enabled {
+            u64::from(s.crossfade_secs) * 1000
+        } else {
+            0
+        };
+        player.send(mystify_player::PlayerCommand::SetTransitions {
+            gapless: s.gapless_playback,
+            crossfade_ms,
+        });
+        player.send(mystify_player::PlayerCommand::SetSmartCrossfade(s.smart_crossfade));
+        player.send(mystify_player::PlayerCommand::SetAutoAdvance(s.auto_advance));
+        player.send(mystify_player::PlayerCommand::SetKeepQueue(s.keep_queue));
+        player.send(mystify_player::PlayerCommand::SetPauseOnDisconnect(s.pause_on_disconnect));
+        let shuffle = match s.shuffle_mode.as_str() {
+            "balanced" => mystify_player::ShuffleMode::Balanced,
+            "fresh" => mystify_player::ShuffleMode::Fresh,
+            "smart" => mystify_player::ShuffleMode::Smart,
+            _ => mystify_player::ShuffleMode::Random,
+        };
+        player.send(mystify_player::PlayerCommand::SetShuffleMode(shuffle));
+    }
+    Ok(ok_json())
+}
+
 pub fn get_upcoming_queue() -> Result<String, String> {
     let state = engine()?;
     let items: Vec<UpcomingItemDto> = match state.player.lock().unwrap_or_else(|e| e.into_inner()).clone() {
@@ -699,6 +737,17 @@ mod jni_api {
     ) -> jstring {
         let c = jstr_to_string(&mut env, &config_json);
         let out = panic_guard::guard_json(|| set_eq(&c));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeApplyAudioSettings(
+        mut env: JNIEnv,
+        _class: JClass,
+        settings_json: JString,
+    ) -> jstring {
+        let s = jstr_to_string(&mut env, &settings_json);
+        let out = panic_guard::guard_json(|| apply_audio_settings(&s));
         string_to_jstring(&env, out)
     }
 

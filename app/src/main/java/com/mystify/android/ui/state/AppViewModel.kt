@@ -51,6 +51,8 @@ interface MystifyDataSource {
     suspend fun sendCommand(command: PlayerCommandDto): BridgeResult<OkDto>
     suspend fun loadLyrics(track: TrackDto): BridgeResult<LyricsDto> = BridgeResult.Failure("Not available")
     suspend fun setEq(config: EqConfigDto): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
+    suspend fun applyAudioSettings(settings: com.mystify.android.core.AudioSettingsDto): BridgeResult<OkDto> =
+        BridgeResult.Success(OkDto(true))
     suspend fun getUpcomingQueue(): BridgeResult<List<UpcomingItemDto>> = BridgeResult.Success(emptyList())
     suspend fun resolveJamLink(link: String): BridgeResult<String> = BridgeResult.Failure("Not available")
     suspend fun registerLocalFolders(folders: List<String>): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
@@ -76,6 +78,8 @@ object RustBridgeDataSource : MystifyDataSource {
     override suspend fun sendCommand(command: PlayerCommandDto) = RustBridge.sendCommand(command)
     override suspend fun loadLyrics(track: TrackDto) = RustBridge.loadLyrics(track)
     override suspend fun setEq(config: EqConfigDto) = RustBridge.setEq(config)
+    override suspend fun applyAudioSettings(settings: com.mystify.android.core.AudioSettingsDto) =
+        RustBridge.applyAudioSettings(settings)
     override suspend fun getUpcomingQueue() = RustBridge.getUpcomingQueue()
     override suspend fun resolveJamLink(link: String) = RustBridge.resolveJamLink(link)
     override suspend fun registerLocalFolders(folders: List<String>) = RustBridge.registerLocalFolders(folders)
@@ -165,6 +169,9 @@ class AppViewModel(
     private val _smartCrossfade = MutableStateFlow(true)
     val smartCrossfade: StateFlow<Boolean> = _smartCrossfade.asStateFlow()
 
+    private val _settings = MutableStateFlow(com.mystify.android.core.MystifySettings())
+    val settings: StateFlow<com.mystify.android.core.MystifySettings> = _settings.asStateFlow()
+
     private val _devicesStatus = MutableStateFlow("")
     val devicesStatus: StateFlow<String> = _devicesStatus.asStateFlow()
 
@@ -191,6 +198,7 @@ class AppViewModel(
                 is BridgeResult.Success -> {
                     if (res.data.authenticated) {
                         _authState.value = AuthState.SignedIn(res.data.username)
+                        pushAudioSettings()
                         loadHome()
                         loadLibrary()
                     } else {
@@ -234,6 +242,7 @@ class AppViewModel(
                     is BridgeResult.Success -> when (poll.data.status) {
                         "authorized" -> {
                             _authState.value = AuthState.SignedIn(poll.data.username)
+                            pushAudioSettings()
                             loadHome()
                             loadLibrary()
                             return@launch
@@ -421,12 +430,51 @@ class AppViewModel(
 
     fun setShuffleMode(mode: String) {
         _shuffleMode.value = mode
+        _settings.update { it.copy(audio = it.audio.copy(shuffleMode = mode).clamped()) }
         dispatchCommand(PlayerCommandDto.SetShuffleMode(mode))
     }
 
     fun setSmartCrossfade(enabled: Boolean) {
         _smartCrossfade.value = enabled
+        _settings.update { it.copy(audio = it.audio.copy(smartCrossfade = enabled)) }
         dispatchCommand(PlayerCommandDto.SetSmartCrossfade(enabled))
+    }
+
+    fun initSettings(initial: com.mystify.android.core.MystifySettings) {
+        val clean = initial.clamped()
+        _settings.value = clean
+        _shuffleMode.value = clean.audio.shuffleMode
+        _smartCrossfade.value = clean.audio.smartCrossfade
+    }
+
+    fun updateAudio(transform: (com.mystify.android.core.AudioSettings) -> com.mystify.android.core.AudioSettings) {
+        val next = transform(_settings.value.audio).clamped()
+        _settings.update { it.copy(audio = next) }
+        _shuffleMode.value = next.shuffleMode
+        _smartCrossfade.value = next.smartCrossfade
+        pushAudioSettings()
+    }
+
+    fun updateAppearance(transform: (com.mystify.android.core.AppearanceSettings) -> com.mystify.android.core.AppearanceSettings) {
+        val next = transform(_settings.value.appearance).clamped()
+        _settings.update { it.copy(appearance = next) }
+    }
+
+    fun updatePerformance(transform: (com.mystify.android.core.PerformanceSettings) -> com.mystify.android.core.PerformanceSettings) {
+        val next = transform(_settings.value.performance).clamped()
+        _settings.update { it.copy(performance = next) }
+    }
+
+    fun resetGlass() {
+        val (blur, opacity, tint) = com.mystify.android.core.AppearanceSettings.defaultGlass()
+        updateAppearance { it.copy(glassBlur = blur, glassOpacity = opacity, glassTint = tint) }
+    }
+
+    private fun pushAudioSettings() {
+        val dto = _settings.value.audio.toBridgeDto()
+        viewModelScope.launch {
+            data.applyAudioSettings(dto)
+        }
     }
 
     fun playUpcoming(index: Int) {

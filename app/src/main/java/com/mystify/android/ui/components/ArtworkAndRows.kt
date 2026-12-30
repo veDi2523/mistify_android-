@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.mystify.android.core.CardDto
+import com.mystify.android.core.LocalMystifySettings
 import com.mystify.android.core.TrackDto
 import com.mystify.android.ui.theme.LocalMystifyPalette
 import com.mystify.android.ui.theme.LocalReducedMotion
@@ -53,7 +54,12 @@ fun ArtworkImage(
     round: Boolean = false,
 ) {
     val palette = LocalMystifyPalette.current
-    val shape = if (round) CircleShape else RoundedCornerShape(cornerRadius)
+    val coverShape = LocalMystifySettings.current.appearance.coverShape
+    val shape = when {
+        round || coverShape == "circle" -> CircleShape
+        coverShape == "square" -> RoundedCornerShape(2.dp)
+        else -> RoundedCornerShape(cornerRadius)
+    }
     Box(
         modifier = modifier
             .clip(shape)
@@ -84,13 +90,14 @@ fun ShelfCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalMystifyPalette.current
+    val targetPx = LocalMystifySettings.current.artworkTargetPx(480)
     Column(
         modifier = modifier
             .width(152.dp)
             .springClickable(onClick = onClick),
     ) {
         ArtworkImage(
-            url = card.art.pick(480),
+            url = card.art.pick(targetPx),
             contentDescription = card.title,
             round = card.round || card.kind.equals("Artist", ignoreCase = true),
             cornerRadius = palette.cardRadius,

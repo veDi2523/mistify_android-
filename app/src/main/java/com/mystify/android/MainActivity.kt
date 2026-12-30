@@ -75,40 +75,53 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("mystify_prefs", Context.MODE_PRIVATE)
         prefs.getString("language", "en")?.let { I18n.setLanguage(this, it) }
         prefs.getString("theme_id", "aurora")?.let { viewModel.selectTheme(it) }
+        viewModel.initSettings(com.mystify.android.core.SettingsStore.load(this))
 
         val app = application as MystifyApp
         setContent {
             val basePalette by viewModel.palette.collectAsState()
+            val settings by viewModel.settings.collectAsState()
             val engineState by app.engineState.collectAsState()
             val authState by viewModel.authState.collectAsState()
             val activeLang by I18n.language.collectAsState()
             val isOffline by offlineMonitor.isOffline.collectAsState()
             val playerState by viewModel.playerState.collectAsState()
 
+            val effectiveThemeId = settings.scheduledThemeId(basePalette.id)
+            val scheduledPalette = if (effectiveThemeId != basePalette.id) {
+                MystifyAllThemes.byId(effectiveThemeId)
+            } else {
+                basePalette
+            }
+
             var spectrumHue by remember { mutableFloatStateOf(0f) }
-            LaunchedEffect(basePalette.id, playerState.playing) {
-                while (basePalette.id == "spectrum" && playerState.playing) {
+            val spectrumDelayMs = (settings.effectiveFrameDelayMs() * 4L).coerceAtLeast(64L)
+            LaunchedEffect(scheduledPalette.id, playerState.playing, spectrumDelayMs, settings.performance.reduceMotion) {
+                while (scheduledPalette.id == "spectrum" && playerState.playing && !settings.performance.reduceMotion) {
                     spectrumHue = (spectrumHue + 1.5f) % 360f
-                    delay(80L)
+                    delay(spectrumDelayMs)
                 }
             }
 
-            // Record every played song into the private on-device journal.
-            LaunchedEffect(playerState.nowPlaying?.uri, playerState.playing) {
+            // Record every played song into the private on-device journal (respects history setting).
+            LaunchedEffect(playerState.nowPlaying?.uri, playerState.playing, settings.audio.addToSpotifyHistory) {
                 val track = playerState.nowPlaying
-                if (track != null && playerState.playing) {
+                if (track != null && playerState.playing && settings.audio.addToSpotifyHistory) {
                     journal.recordPlay(track)
                     statsState.value = journal.loadSummary()
                 }
             }
 
-            // Persist selected theme ID across restarts.
+            // Persist selected theme ID and full settings across restarts.
             LaunchedEffect(basePalette.id) {
                 prefs.edit().putString("theme_id", basePalette.id).apply()
             }
+            LaunchedEffect(settings) {
+                com.mystify.android.core.SettingsStore.save(this@MainActivity, settings)
+            }
 
             val resolvedPalette = MystifyAllThemes.resolveDynamic(
-                base = basePalette,
+                base = scheduledPalette,
                 coverAccent = null,
                 coverDark = null,
                 spectrumHue = spectrumHue,
@@ -123,36 +136,42 @@ class MainActivity : ComponentActivity() {
             }
 
             val dir = if (activeLang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-            CompositionLocalProvider(LocalLayoutDirection provides dir) {
-                MystifyTheme(palette = resolvedPalette) {
-                    when (authState) {
-                        is AuthState.SignedIn -> MainScaffold(
-                            viewModel = viewModel,
-                            activeLanguage = activeLang,
-                            isOffline = isOffline,
-                            hasAudioPermission = hasAudioPermState.value,
-                            localTracks = localTracksState.value,
-                            statsSummary = statsState.value,
-                            onSelectLanguage = { code ->
-                                I18n.setLanguage(this@MainActivity, code)
-                                prefs.edit().putString("language", code).apply()
-                            },
-                            onRequestAudioPermission = ::requestAudioPermission,
-                            onRescanLocalMusic = ::rescanLocalMusic,
-                            onRefreshStats = { statsState.value = journal.loadSummary() },
-                            onClearStats = {
-                                journal.clear()
-                                statsState.value = StatsSummary()
-                            },
-                            onCopyDebugInfo = ::copyDebugInfo,
-                            onEnsurePlaybackService = ::ensurePlaybackService,
-                        )
-                        else -> LoginScreen(
-                            authState = authState,
-                            onSignInClick = { viewModel.startDeviceLogin(::openCustomTab) },
-                            onOpenVerificationUrl = ::openCustomTab,
-                            onCancelLogin = viewModel::cancelLogin,
-                        )
+            val forceReduceMotion = settings.performance.reduceMotion || settings.performance.graphicsQuality == "off"
+            CompositionLocalProvider(
+                LocalLayoutDirection provides dir,
+                com.mystify.android.core.LocalMystifySettings provides settings,
+            ) {
+                com.mystify.android.ui.theme.ProvideReducedMotion(forceReduce = forceReduceMotion) {
+                    MystifyTheme(palette = resolvedPalette) {
+                        when (authState) {
+                            is AuthState.SignedIn -> MainScaffold(
+                                viewModel = viewModel,
+                                activeLanguage = activeLang,
+                                isOffline = isOffline,
+                                hasAudioPermission = hasAudioPermState.value,
+                                localTracks = localTracksState.value,
+                                statsSummary = statsState.value,
+                                onSelectLanguage = { code ->
+                                    I18n.setLanguage(this@MainActivity, code)
+                                    prefs.edit().putString("language", code).apply()
+                                },
+                                onRequestAudioPermission = ::requestAudioPermission,
+                                onRescanLocalMusic = ::rescanLocalMusic,
+                                onRefreshStats = { statsState.value = journal.loadSummary() },
+                                onClearStats = {
+                                    journal.clear()
+                                    statsState.value = StatsSummary()
+                                },
+                                onCopyDebugInfo = ::copyDebugInfo,
+                                onEnsurePlaybackService = ::ensurePlaybackService,
+                            )
+                            else -> LoginScreen(
+                                authState = authState,
+                                onSignInClick = { viewModel.startDeviceLogin(::openCustomTab) },
+                                onOpenVerificationUrl = ::openCustomTab,
+                                onCancelLogin = viewModel::cancelLogin,
+                            )
+                        }
                     }
                 }
             }
@@ -199,11 +218,14 @@ class MainActivity : ComponentActivity() {
             ?.readText()
             ?.take(800)
             ?: "none"
+        val s = viewModel.settings.value
         val info = buildString {
-            appendLine("Mystify Android v0.9.9")
+            appendLine("Mystify Android v0.9.10")
             appendLine("Android API: ${Build.VERSION.SDK_INT}")
             appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
-            appendLine("Theme: ${viewModel.palette.value.id}")
+            appendLine("Theme: ${viewModel.palette.value.id} (auto=${s.appearance.autoThemeMode})")
+            appendLine("Layout: ${s.appearance.layoutMode} | Graphics: ${s.performance.graphicsQuality} | Energy: ${s.performance.energySaver}")
+            appendLine("Quality idx: ${s.audio.streamingQualityIndex} | Crossfade: ${s.audio.crossfadeEnabled} (${s.audio.crossfadeSecs}s) | Shuffle: ${s.audio.shuffleMode}")
             appendLine("Language: ${I18n.language.value.code}")
             appendLine("Offline: ${offlineMonitor.isOffline.value}")
             appendLine("Last crash: $crashLog")
