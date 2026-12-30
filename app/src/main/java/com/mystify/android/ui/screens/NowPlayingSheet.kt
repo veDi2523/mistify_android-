@@ -226,6 +226,10 @@ fun NowPlayingOverlay(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleLike: () -> Unit,
+    onOpenLyrics: () -> Unit = {},
+    onOpenEq: () -> Unit = {},
+    onOpenQueue: () -> Unit = {},
+    onOpenDevices: () -> Unit = {},
 ) {
     val track = playerState.nowPlaying ?: return
     val palette = LocalMystifyPalette.current
@@ -635,9 +639,47 @@ fun NowPlayingOverlay(
                     }
                 }
 
-                Spacer(Modifier.weight(0.35f))
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NowPlayingActionPill("Lyrics", onOpenLyrics, Modifier.weight(1f))
+                    NowPlayingActionPill("EQ & Key", onOpenEq, Modifier.weight(1f))
+                    NowPlayingActionPill("Queue", onOpenQueue, Modifier.weight(1f))
+                    NowPlayingActionPill("Cast", onOpenDevices, Modifier.weight(1f))
+                }
+
+                Spacer(Modifier.weight(0.3f))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingActionPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalMystifyPalette.current
+    GlassSurface(
+        shape = CircleShape,
+        tintAlpha = 0.5f,
+        modifier = modifier.springClickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.text,
+            )
         }
     }
 }

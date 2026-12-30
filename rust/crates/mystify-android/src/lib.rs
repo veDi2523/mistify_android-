@@ -1,15 +1,18 @@
 pub mod dto;
 pub mod panic_guard;
 
-use dto::{DeviceCodeDto, LibraryDto, PlayerStateDto};
+use dto::{DeviceCodeDto, LibraryDto, PlayerStateDto, UpcomingItemDto};
+use mystify_audio::Spectrum;
+use mystify_core::catalog::Track;
 use mystify_core::login::{self, DevicePoll, DEFAULT_SCOPES};
-use mystify_core::{actions, catalog, user_data, ApiClient, AudioCache, AuthSession, Pathfinder, SpClient};
+use mystify_core::{actions, catalog, lyrics, user_data, ApiClient, AudioCache, AuthSession, Pathfinder, SpClient};
 use mystify_player::Player;
-use panic_guard::{error_json, ok_json, require_initialized_with};
+use panic_guard::{ok_json, require_initialized_with};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 const AUDIO_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_SPECTRUM_BANDS: usize = 64;
 
 pub type StateWaker = Arc<dyn Fn() + Send + Sync + 'static>;
 
@@ -19,6 +22,7 @@ pub struct EngineState {
     pub session: Mutex<Option<AuthSession>>,
     pub player: Mutex<Option<Player>>,
     pub waker: Mutex<Option<StateWaker>>,
+    pub spectrum: Mutex<Spectrum>,
 }
 
 static ENGINE: OnceLock<EngineState> = OnceLock::new();
@@ -46,6 +50,7 @@ pub fn init_engine(data_dir: PathBuf, cache_dir: PathBuf) -> Result<String, Stri
             session: Mutex::new(None),
             player: Mutex::new(None),
             waker: Mutex::new(None),
+            spectrum: Mutex::new(Spectrum::default()),
         };
         let _ = ENGINE.set(state);
     }
@@ -332,6 +337,95 @@ pub fn get_player_state() -> Result<String, String> {
     serde_json::to_string(&dto).map_err(|e| e.to_string())
 }
 
+pub fn load_lyrics(track_json: &str) -> Result<String, String> {
+    let state = engine()?;
+    let session = require_session()?;
+    let track: Track = serde_json::from_str(track_json).map_err(|e| format!("invalid track: {e}"))?;
+    let api = ApiClient::from_session(&session);
+    let loaded = state
+        .rt
+        .block_on(lyrics::load_lyrics_with_track(&api, &track.uri, Some(&track)))
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&loaded).map_err(|e| e.to_string())
+}
+
+pub fn resolve_jam_link(input: &str) -> Result<String, String> {
+    let state = engine()?;
+    let token = state
+        .rt
+        .block_on(mystify_core::jam::resolve_jam_token(input))
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(serde_json::json!({ "token": token }).to_string())
+}
+
+pub fn register_local_folders(folders_json: &str) -> Result<String, String> {
+    let _ = engine()?;
+    let raw_folders: Vec<String> = serde_json::from_str(folders_json).map_err(|e| e.to_string())?;
+    let folders: Vec<PathBuf> = raw_folders.into_iter().map(PathBuf::from).collect();
+    let files = mystify_core::local_files::scan_and_register(&folders).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "count": files.len() }).to_string())
+}
+
+pub fn scan_cast_speakers() -> Result<String, String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let found: Arc<Mutex<Vec<mystify_core::cast::Speaker>>> = Arc::new(Mutex::new(Vec::new()));
+    let stop_bg = stop.clone();
+    let found_bg = found.clone();
+    let handle = std::thread::spawn(move || {
+        mystify_core::cast::search(&stop_bg, Vec::new(), |list| {
+            *found_bg.lock().unwrap_or_else(|e| e.into_inner()) = list;
+        });
+    });
+    std::thread::sleep(Duration::from_millis(2500));
+    stop.store(true, Ordering::Relaxed);
+    let _ = handle.join();
+    let list = found.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let json: Vec<serde_json::Value> = list
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "id": s.id,
+                "name": s.name,
+                "model": s.model,
+                "video": s.video,
+            })
+        })
+        .collect();
+    serde_json::to_string(&json).map_err(|e| e.to_string())
+}
+
+pub fn set_eq(config_json: &str) -> Result<String, String> {
+    let state = engine()?;
+    let cfg = dto::parse_eq_config(config_json)?;
+    let player = state
+        .player
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .ok_or_else(|| "player not active".to_string())?;
+    player.equalizer().configure(cfg);
+    Ok(ok_json())
+}
+
+pub fn get_upcoming_queue() -> Result<String, String> {
+    let state = engine()?;
+    let items: Vec<UpcomingItemDto> = match state.player.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        Some(player) => {
+            let snap = player.snapshot();
+            snap.upcoming
+                .iter()
+                .enumerate()
+                .map(|(i, item)| UpcomingItemDto::from_item(i, item))
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    serde_json::to_string(&items).map_err(|e| e.to_string())
+}
+
 pub fn get_position_ms() -> i64 {
     ENGINE
         .get()
@@ -341,13 +435,22 @@ pub fn get_position_ms() -> i64 {
 }
 
 pub fn get_spectrum(out: &mut [f32]) -> usize {
-    out.fill(0.0);
-    0
-}
-
-#[allow(dead_code)]
-fn _error_json_used(msg: &str) -> String {
-    error_json(msg)
+    let count = out.len().min(MAX_SPECTRUM_BANDS);
+    if count == 0 {
+        return 0;
+    }
+    let Some(state) = ENGINE.get() else {
+        out[..count].fill(0.0);
+        return 0;
+    };
+    let Some(player) = state.player.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        out[..count].fill(0.0);
+        return 0;
+    };
+    let edges = dto::log_band_edges(count);
+    let mut fft = state.spectrum.lock().unwrap_or_else(|e| e.into_inner());
+    fft.read(player.equalizer(), &edges, &mut out[..count]);
+    count
 }
 
 #[cfg(target_os = "android")]
@@ -578,6 +681,68 @@ mod jni_api {
     }
 
     #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeLoadLyrics(
+        mut env: JNIEnv,
+        _class: JClass,
+        track_json: JString,
+    ) -> jstring {
+        let t = jstr_to_string(&mut env, &track_json);
+        let out = panic_guard::guard_json(|| load_lyrics(&t));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeSetEq(
+        mut env: JNIEnv,
+        _class: JClass,
+        config_json: JString,
+    ) -> jstring {
+        let c = jstr_to_string(&mut env, &config_json);
+        let out = panic_guard::guard_json(|| set_eq(&c));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeGetUpcomingQueue(
+        env: JNIEnv,
+        _class: JClass,
+    ) -> jstring {
+        let out = panic_guard::guard_json(get_upcoming_queue);
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeResolveJamLink(
+        mut env: JNIEnv,
+        _class: JClass,
+        link: JString,
+    ) -> jstring {
+        let l = jstr_to_string(&mut env, &link);
+        let out = panic_guard::guard_json(|| resolve_jam_link(&l));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeRegisterLocalFolders(
+        mut env: JNIEnv,
+        _class: JClass,
+        folders_json: JString,
+    ) -> jstring {
+        let f = jstr_to_string(&mut env, &folders_json);
+        let out = panic_guard::guard_json(|| register_local_folders(&f));
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeScanCastSpeakers(
+        env: JNIEnv,
+        _class: JClass,
+    ) -> jstring {
+        let out = panic_guard::guard_json(scan_cast_speakers);
+        string_to_jstring(&env, out)
+    }
+
+    #[no_mangle]
     pub extern "system" fn Java_com_mystify_android_core_RustBridge_nativeGetPositionMs(
         _env: JNIEnv,
         _class: JClass,
@@ -591,7 +756,7 @@ mod jni_api {
         _class: JClass,
         out: JFloatArray,
     ) -> jint {
-        let len = env.get_array_length(&out).unwrap_or(0).max(0) as usize;
+        let len = (env.get_array_length(&out).unwrap_or(0).max(0) as usize).min(MAX_SPECTRUM_BANDS);
         let mut buf = vec![0.0f32; len];
         let written = get_spectrum(&mut buf);
         if written > 0 {

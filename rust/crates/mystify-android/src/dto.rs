@@ -1,6 +1,7 @@
+use mystify_audio::eq::{EqConfig, EqEffect, EQ_MAX_DB};
 use mystify_core::catalog::{LibraryItem, Track};
 use mystify_core::login::DeviceCode;
-use mystify_player::{PlayerCommand, PlayerState, RepeatMode};
+use mystify_player::{PlayerCommand, PlayerState, RepeatMode, ShuffleMode, UpcomingItem, UpcomingSource};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]
@@ -23,6 +24,7 @@ pub struct PlayerStateDto {
     pub error: Option<String>,
     pub format_label: String,
     pub queued_count: usize,
+    pub upcoming_count: usize,
     pub playback_generation: u64,
 }
 
@@ -51,7 +53,32 @@ impl From<&PlayerState> for PlayerStateDto {
             error: s.error.clone(),
             format_label: s.format_label.clone(),
             queued_count: s.queued_count,
+            upcoming_count: s.upcoming.len(),
             playback_generation: s.playback_generation,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpcomingItemDto {
+    pub index: usize,
+    pub source: &'static str,
+    pub track: Track,
+}
+
+impl UpcomingItemDto {
+    pub fn from_item(index: usize, item: &UpcomingItem) -> Self {
+        let source = match item.source {
+            UpcomingSource::UserQueue(_) => "queue",
+            UpcomingSource::Context(_) => "context",
+            UpcomingSource::Autoplay(_) => "autoplay",
+            UpcomingSource::SmartShuffle(_) => "smart",
+        };
+        Self {
+            index,
+            source,
+            track: item.track.clone(),
         }
     }
 }
@@ -88,6 +115,61 @@ pub struct LibraryDto {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EqConfigDto {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub gains: Vec<f32>,
+    #[serde(default)]
+    pub effect_index: usize,
+    #[serde(default)]
+    pub pitch_semitones: f32,
+    #[serde(default)]
+    pub pitch_current_only: bool,
+    #[serde(default = "default_true")]
+    pub auto_preamp: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub fn parse_eq_config(json: &str) -> Result<EqConfig, String> {
+    let dto: EqConfigDto = serde_json::from_str(json).map_err(|e| format!("invalid eq config: {e}"))?;
+    let mut gains = [0.0f32; 12];
+    for (dst, &val) in gains.iter_mut().zip(dto.gains.iter()) {
+        *dst = if val.is_finite() {
+            val.clamp(-EQ_MAX_DB, EQ_MAX_DB)
+        } else {
+            0.0
+        };
+    }
+    let pitch = if dto.pitch_semitones.is_finite() {
+        dto.pitch_semitones.clamp(-12.0, 12.0)
+    } else {
+        0.0
+    };
+    Ok(EqConfig {
+        enabled: dto.enabled,
+        gains,
+        preamp: if dto.auto_preamp { None } else { Some(0.0) },
+        effect: EqEffect::from_index(dto.effect_index),
+        pitch_semitones: pitch,
+        pitch_current_only: dto.pitch_current_only,
+    })
+}
+
+pub fn log_band_edges(bands: usize) -> Vec<f32> {
+    let min_hz = 32.0f32;
+    let max_hz = 16_000.0f32;
+    let ratio = max_hz / min_hz;
+    (0..=bands)
+        .map(|i| min_hz * ratio.powf(i as f32 / bands.max(1) as f32))
+        .collect()
+}
+
+#[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type")]
 pub enum CommandDto {
     PlayContext {
@@ -110,10 +192,30 @@ pub enum CommandDto {
         volume: f32,
     },
     ToggleShuffle,
+    SetShuffleMode {
+        mode: String,
+    },
+    SetSmartCrossfade {
+        enabled: bool,
+    },
     CycleRepeat,
     SetRepeat {
         mode: String,
     },
+    PlayNext {
+        track: Track,
+    },
+    AddToQueue {
+        track: Track,
+    },
+    PlayUpcoming {
+        index: usize,
+    },
+    MoveUpcoming {
+        from: usize,
+        to: usize,
+    },
+    ClearUpcoming,
     Stop,
 }
 
@@ -147,6 +249,16 @@ pub fn parse_command(json: &str) -> Result<PlayerCommand, String> {
         CommandDto::SeekMs { ms } => PlayerCommand::SeekMs(ms),
         CommandDto::SetVolume { volume } => PlayerCommand::SetVolume(volume.clamp(0.0, 1.0)),
         CommandDto::ToggleShuffle => PlayerCommand::ToggleShuffle,
+        CommandDto::SetShuffleMode { mode } => {
+            let parsed = match mode.as_str() {
+                "balanced" => ShuffleMode::Balanced,
+                "fresh" => ShuffleMode::Fresh,
+                "smart" => ShuffleMode::Smart,
+                _ => ShuffleMode::Random,
+            };
+            PlayerCommand::SetShuffleMode(parsed)
+        }
+        CommandDto::SetSmartCrossfade { enabled } => PlayerCommand::SetSmartCrossfade(enabled),
         CommandDto::CycleRepeat => PlayerCommand::CycleRepeat,
         CommandDto::SetRepeat { mode } => {
             let parsed = match mode.as_str() {
@@ -156,6 +268,11 @@ pub fn parse_command(json: &str) -> Result<PlayerCommand, String> {
             };
             PlayerCommand::SetRepeat(parsed)
         }
+        CommandDto::PlayNext { track } => PlayerCommand::PlayNext(track),
+        CommandDto::AddToQueue { track } => PlayerCommand::AddToQueue(track),
+        CommandDto::PlayUpcoming { index } => PlayerCommand::PlayUpcoming(index),
+        CommandDto::MoveUpcoming { from, to } => PlayerCommand::MoveUpcoming { from, to },
+        CommandDto::ClearUpcoming => PlayerCommand::ClearUpcoming,
         CommandDto::Stop => PlayerCommand::Stop,
     })
 }
@@ -163,7 +280,6 @@ pub fn parse_command(json: &str) -> Result<PlayerCommand, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mystify_player::PlayerCommand;
 
     #[test]
     fn parse_seek_command() {
@@ -225,8 +341,53 @@ mod tests {
         ));
         assert!(matches!(
             parse_command(r#"{"type":"SetRepeat","mode":"track"}"#),
-            Ok(PlayerCommand::SetRepeat(mystify_player::RepeatMode::Track))
+            Ok(PlayerCommand::SetRepeat(RepeatMode::Track))
         ));
+    }
+
+    #[test]
+    fn parse_queue_and_shuffle_mode_commands() {
+        assert!(matches!(
+            parse_command(r#"{"type":"SetShuffleMode","mode":"balanced"}"#),
+            Ok(PlayerCommand::SetShuffleMode(ShuffleMode::Balanced))
+        ));
+        assert!(matches!(
+            parse_command(r#"{"type":"PlayUpcoming","index":2}"#),
+            Ok(PlayerCommand::PlayUpcoming(2))
+        ));
+        assert!(matches!(
+            parse_command(r#"{"type":"MoveUpcoming","from":1,"to":3}"#),
+            Ok(PlayerCommand::MoveUpcoming { from: 1, to: 3 })
+        ));
+        assert!(matches!(
+            parse_command(r#"{"type":"ClearUpcoming"}"#),
+            Ok(PlayerCommand::ClearUpcoming)
+        ));
+    }
+
+    #[test]
+    fn parse_eq_config_clamps_values() {
+        let raw = r#"{"enabled":true,"gains":[50.0,-50.0,3.0],"effectIndex":2,"pitchSemitones":99.0,"pitchCurrentOnly":true,"autoPreamp":false}"#;
+        let cfg = parse_eq_config(raw).unwrap();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.gains[0], EQ_MAX_DB);
+        assert_eq!(cfg.gains[1], -EQ_MAX_DB);
+        assert_eq!(cfg.gains[2], 3.0);
+        assert_eq!(cfg.effect, EqEffect::UnderwaterWave);
+        assert_eq!(cfg.pitch_semitones, 12.0);
+        assert!(cfg.pitch_current_only);
+        assert_eq!(cfg.preamp, Some(0.0));
+    }
+
+    #[test]
+    fn log_band_edges_is_monotonic_and_bounded() {
+        let edges = log_band_edges(24);
+        assert_eq!(edges.len(), 25);
+        assert!(edges[0] >= 31.9 && edges[0] <= 32.1);
+        assert!(edges[24] >= 15999.0 && edges[24] <= 16001.0);
+        for w in edges.windows(2) {
+            assert!(w[1] > w[0]);
+        }
     }
 
     #[test]

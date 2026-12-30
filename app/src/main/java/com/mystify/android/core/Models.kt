@@ -240,7 +240,61 @@ data class PlayerStateDto(
     val error: String? = null,
     val formatLabel: String = "",
     val queuedCount: Int = 0,
+    val upcomingCount: Int = 0,
     val playbackGeneration: Long = 0L,
+)
+
+@Serializable
+data class SyllableDto(
+    val start: Int = 0,
+    @SerialName("start_ms") val startMs: Long = 0L,
+    @SerialName("end_ms") val endMs: Long? = null,
+)
+
+@Serializable
+data class LyricLineDto(
+    @SerialName("start_ms") val startMs: Long = 0L,
+    @SerialName("end_ms") val endMs: Long? = null,
+    val words: String = "",
+    val syllables: List<SyllableDto> = emptyList(),
+    val translation: String? = null,
+    @SerialName("background_words") val backgroundWords: String? = null,
+    @SerialName("is_background") val isBackground: Boolean = false,
+)
+
+@Serializable
+data class LyricsDto(
+    @SerialName("sync_type") val syncType: String = "",
+    val lines: List<LyricLineDto> = emptyList(),
+    val provider: String? = null,
+    @SerialName("provider_display_name") val providerDisplayName: String? = null,
+    val language: String? = null,
+    @SerialName("is_rtl") val isRtl: Boolean = false,
+)
+
+@Serializable
+data class UpcomingItemDto(
+    val index: Int = 0,
+    val source: String = "context",
+    val track: TrackDto = TrackDto(),
+)
+
+@Serializable
+data class EqConfigDto(
+    val enabled: Boolean = false,
+    val gains: List<Float> = List(12) { 0f },
+    val effectIndex: Int = 0,
+    val pitchSemitones: Float = 0f,
+    val pitchCurrentOnly: Boolean = false,
+    val autoPreamp: Boolean = true,
+)
+
+@Serializable
+data class CastSpeakerDto(
+    val id: String = "",
+    val name: String = "",
+    val model: String = "",
+    val video: Boolean = false,
 )
 
 @Serializable
@@ -287,12 +341,40 @@ sealed interface PlayerCommandDto {
     data object ToggleShuffle : PlayerCommandDto
 
     @Serializable
+    @SerialName("SetShuffleMode")
+    data class SetShuffleMode(val mode: String) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("SetSmartCrossfade")
+    data class SetSmartCrossfade(val enabled: Boolean) : PlayerCommandDto
+
+    @Serializable
     @SerialName("CycleRepeat")
     data object CycleRepeat : PlayerCommandDto
 
     @Serializable
     @SerialName("SetRepeat")
     data class SetRepeat(val mode: String) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("PlayNext")
+    data class PlayNext(val track: TrackDto) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("AddToQueue")
+    data class AddToQueue(val track: TrackDto) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("PlayUpcoming")
+    data class PlayUpcoming(val index: Int) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("MoveUpcoming")
+    data class MoveUpcoming(val from: Int, val to: Int) : PlayerCommandDto
+
+    @Serializable
+    @SerialName("ClearUpcoming")
+    data object ClearUpcoming : PlayerCommandDto
 
     @Serializable
     @SerialName("Stop")

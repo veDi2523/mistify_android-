@@ -28,6 +28,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+import com.mystify.android.core.CastSpeakerDto
+import com.mystify.android.core.EqConfigDto
+import com.mystify.android.core.LyricsDto
+import com.mystify.android.core.UpcomingItemDto
+import com.mystify.android.ui.theme.MystifyAllThemes
+
 interface MystifyDataSource {
     val playerState: StateFlow<PlayerStateDto>
     suspend fun getSessionInfo(): BridgeResult<SessionInfoDto>
@@ -43,7 +49,14 @@ interface MystifyDataSource {
     suspend fun loadArtist(uri: String): BridgeResult<ArtistPageDto>
     suspend fun likeTracks(uris: List<String>, like: Boolean): BridgeResult<OkDto>
     suspend fun sendCommand(command: PlayerCommandDto): BridgeResult<OkDto>
+    suspend fun loadLyrics(track: TrackDto): BridgeResult<LyricsDto> = BridgeResult.Failure("Not available")
+    suspend fun setEq(config: EqConfigDto): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
+    suspend fun getUpcomingQueue(): BridgeResult<List<UpcomingItemDto>> = BridgeResult.Success(emptyList())
+    suspend fun resolveJamLink(link: String): BridgeResult<String> = BridgeResult.Failure("Not available")
+    suspend fun registerLocalFolders(folders: List<String>): BridgeResult<OkDto> = BridgeResult.Success(OkDto(true))
+    suspend fun scanCastSpeakers(): BridgeResult<List<CastSpeakerDto>> = BridgeResult.Success(emptyList())
     fun positionMs(): Long
+    fun readSpectrum(out: FloatArray): Int = 0
 }
 
 object RustBridgeDataSource : MystifyDataSource {
@@ -61,7 +74,14 @@ object RustBridgeDataSource : MystifyDataSource {
     override suspend fun loadArtist(uri: String) = RustBridge.loadArtist(uri)
     override suspend fun likeTracks(uris: List<String>, like: Boolean) = RustBridge.likeTracks(uris, like)
     override suspend fun sendCommand(command: PlayerCommandDto) = RustBridge.sendCommand(command)
+    override suspend fun loadLyrics(track: TrackDto) = RustBridge.loadLyrics(track)
+    override suspend fun setEq(config: EqConfigDto) = RustBridge.setEq(config)
+    override suspend fun getUpcomingQueue() = RustBridge.getUpcomingQueue()
+    override suspend fun resolveJamLink(link: String) = RustBridge.resolveJamLink(link)
+    override suspend fun registerLocalFolders(folders: List<String>) = RustBridge.registerLocalFolders(folders)
+    override suspend fun scanCastSpeakers() = RustBridge.scanCastSpeakers()
     override fun positionMs(): Long = RustBridge.positionMs()
+    override fun readSpectrum(out: FloatArray): Int = RustBridge.readSpectrum(out)
 }
 
 sealed interface AuthState {
@@ -121,10 +141,38 @@ class AppViewModel(
     private val _commandError = MutableStateFlow<String?>(null)
     val commandError: StateFlow<String?> = _commandError.asStateFlow()
 
+    private val _lyricsState = MutableStateFlow<UiState<LyricsDto>>(UiState.Idle)
+    val lyricsState: StateFlow<UiState<LyricsDto>> = _lyricsState.asStateFlow()
+
+    private val _lyricsOffsets = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val lyricsOffsets: StateFlow<Map<String, Long>> = _lyricsOffsets.asStateFlow()
+
+    private val _eqConfig = MutableStateFlow(EqConfigDto())
+    val eqConfig: StateFlow<EqConfigDto> = _eqConfig.asStateFlow()
+
+    private val _eqPresetIndex = MutableStateFlow(0)
+    val eqPresetIndex: StateFlow<Int> = _eqPresetIndex.asStateFlow()
+
+    private val _eqProMode = MutableStateFlow(false)
+    val eqProMode: StateFlow<Boolean> = _eqProMode.asStateFlow()
+
+    private val _queueItems = MutableStateFlow<List<UpcomingItemDto>>(emptyList())
+    val queueItems: StateFlow<List<UpcomingItemDto>> = _queueItems.asStateFlow()
+
+    private val _shuffleMode = MutableStateFlow("random")
+    val shuffleMode: StateFlow<String> = _shuffleMode.asStateFlow()
+
+    private val _smartCrossfade = MutableStateFlow(true)
+    val smartCrossfade: StateFlow<Boolean> = _smartCrossfade.asStateFlow()
+
+    private val _devicesStatus = MutableStateFlow("")
+    val devicesStatus: StateFlow<String> = _devicesStatus.asStateFlow()
+
     private var loginStartJob: Job? = null
     private var loginPollJob: Job? = null
     private var searchJob: Job? = null
     private var detailJob: Job? = null
+    private var lyricsJob: Job? = null
 
     fun onEngineInitFailed(message: String) {
         _authState.value = AuthState.Error(message)
@@ -221,11 +269,14 @@ class AppViewModel(
         loginPollJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
+        lyricsJob?.cancel()
         viewModelScope.launch {
             data.logout()
             _searchQuery.value = ""
             _likedUris.value = emptySet()
             _commandError.value = null
+            _queueItems.value = emptyList()
+            _lyricsState.value = UiState.Idle
             _homeState.value = UiState.Idle
             _libraryState.value = UiState.Idle
             _searchState.value = UiState.Idle
@@ -325,6 +376,111 @@ class AppViewModel(
         }
     }
 
+    fun loadLyricsForCurrent() {
+        val track = playerState.value.nowPlaying ?: return
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _lyricsState.value = UiState.Loading
+            _lyricsState.value = when (val res = data.loadLyrics(track)) {
+                is BridgeResult.Success -> UiState.Ready(res.data)
+                is BridgeResult.Failure -> UiState.Error(res.message)
+            }
+        }
+    }
+
+    fun adjustLyricOffset(trackUri: String, deltaMs: Long) {
+        _lyricsOffsets.update { map ->
+            val next = ((map[trackUri] ?: 0L) + deltaMs).coerceIn(-10_000L, 10_000L)
+            map + (trackUri to next)
+        }
+    }
+
+    fun toggleEqProMode() {
+        _eqProMode.value = !_eqProMode.value
+    }
+
+    fun updateEq(config: EqConfigDto, presetIdx: Int) {
+        _eqConfig.value = config
+        _eqPresetIndex.value = presetIdx
+        viewModelScope.launch {
+            val res = data.setEq(config)
+            if (res is BridgeResult.Failure) {
+                _commandError.value = res.message
+            }
+        }
+    }
+
+    fun refreshQueue() {
+        viewModelScope.launch {
+            val res = data.getUpcomingQueue()
+            if (res is BridgeResult.Success) {
+                _queueItems.value = res.data
+            }
+        }
+    }
+
+    fun setShuffleMode(mode: String) {
+        _shuffleMode.value = mode
+        dispatchCommand(PlayerCommandDto.SetShuffleMode(mode))
+    }
+
+    fun setSmartCrossfade(enabled: Boolean) {
+        _smartCrossfade.value = enabled
+        dispatchCommand(PlayerCommandDto.SetSmartCrossfade(enabled))
+    }
+
+    fun playUpcoming(index: Int) {
+        dispatchCommand(PlayerCommandDto.PlayUpcoming(index))
+        refreshQueueDelayed()
+    }
+
+    fun moveUpcoming(from: Int, to: Int) {
+        dispatchCommand(PlayerCommandDto.MoveUpcoming(from, to))
+        refreshQueueDelayed()
+    }
+
+    fun clearUpcoming() {
+        dispatchCommand(PlayerCommandDto.ClearUpcoming)
+        refreshQueueDelayed()
+    }
+
+    private fun refreshQueueDelayed() {
+        viewModelScope.launch {
+            delay(180L)
+            refreshQueue()
+        }
+    }
+
+    fun resolveJamLink(link: String) {
+        _devicesStatus.value = "Joining Jam…"
+        viewModelScope.launch {
+            _devicesStatus.value = when (val res = data.resolveJamLink(link)) {
+                is BridgeResult.Success -> "Jam token ready: ${res.data.take(12)}…"
+                is BridgeResult.Failure -> "Jam failed: ${res.message}"
+            }
+        }
+    }
+
+    fun scanCastSpeakers() {
+        _devicesStatus.value = "Scanning local network…"
+        viewModelScope.launch {
+            _devicesStatus.value = when (val res = data.scanCastSpeakers()) {
+                is BridgeResult.Success -> {
+                    if (res.data.isEmpty()) "No Cast/Sonos speakers found on this network"
+                    else "Found ${res.data.size}: ${res.data.joinToString { it.name }}"
+                }
+                is BridgeResult.Failure -> "Scan failed: ${res.message}"
+            }
+        }
+    }
+
+    fun registerLocalFolders(folders: List<String>) {
+        if (folders.isEmpty()) return
+        viewModelScope.launch {
+            data.registerLocalFolders(folders)
+        }
+    }
+
     private fun dispatchCommand(cmd: PlayerCommandDto) {
         viewModelScope.launch {
             val res = data.sendCommand(cmd)
@@ -367,6 +523,10 @@ class AppViewModel(
         dispatchCommand(PlayerCommandDto.CycleRepeat)
     }
 
+    fun selectTheme(themeId: String) {
+        _palette.value = MystifyAllThemes.byId(themeId)
+    }
+
     fun togglePalettePreset() {
         _palette.value = if (_palette.value.id == MystifyPalettes.Aurora.id) {
             MystifyPalettes.Dusk
@@ -376,4 +536,6 @@ class AppViewModel(
     }
 
     fun positionMs(): Long = data.positionMs()
+
+    fun readSpectrum(out: FloatArray): Int = data.readSpectrum(out)
 }

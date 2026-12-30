@@ -73,7 +73,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Palette,
-                        contentDescription = "Switch theme",
+                        contentDescription = "Settings & Themes",
                         tint = palette.accent,
                         modifier = Modifier.size(20.dp),
                     )

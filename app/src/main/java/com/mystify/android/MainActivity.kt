@@ -1,46 +1,118 @@
 package com.mystify.android
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
+import com.mystify.android.core.I18n
+import com.mystify.android.core.ListeningJournal
+import com.mystify.android.core.LocalMusicScanner
+import com.mystify.android.core.OfflineMonitor
+import com.mystify.android.core.StatsSummary
+import com.mystify.android.core.TrackDto
 import com.mystify.android.service.PlaybackService
 import com.mystify.android.ui.navigation.MainScaffold
 import com.mystify.android.ui.screens.LoginScreen
 import com.mystify.android.ui.state.AppViewModel
 import com.mystify.android.ui.state.AuthState
+import com.mystify.android.ui.theme.MystifyAllThemes
 import com.mystify.android.ui.theme.MystifyTheme
+import kotlinx.coroutines.delay
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
+    private lateinit var offlineMonitor: OfflineMonitor
+    private lateinit var journal: ListeningJournal
+    private var localTracksState = mutableStateOf<List<TrackDto>>(emptyList())
+    private var hasAudioPermState = mutableStateOf(false)
+    private var statsState = mutableStateOf(StatsSummary())
 
     private val notificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { /* Best-effort for Android 13+ media notification */ }
 
+    private val audioPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasAudioPermState.value = granted
+        if (granted) rescanLocalMusic()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        offlineMonitor = OfflineMonitor(this)
+        journal = ListeningJournal(this)
+        hasAudioPermState.value = checkAudioPermission()
+        statsState.value = journal.loadSummary()
+
+        val prefs = getSharedPreferences("mystify_prefs", Context.MODE_PRIVATE)
+        prefs.getString("language", "en")?.let { I18n.setLanguage(this, it) }
+        prefs.getString("theme_id", "aurora")?.let { viewModel.selectTheme(it) }
+
         val app = application as MystifyApp
         setContent {
-            val palette by viewModel.palette.collectAsState()
+            val basePalette by viewModel.palette.collectAsState()
             val engineState by app.engineState.collectAsState()
             val authState by viewModel.authState.collectAsState()
+            val activeLang by I18n.language.collectAsState()
+            val isOffline by offlineMonitor.isOffline.collectAsState()
+            val playerState by viewModel.playerState.collectAsState()
+
+            var spectrumHue by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(basePalette.id, playerState.playing) {
+                while (basePalette.id == "spectrum" && playerState.playing) {
+                    spectrumHue = (spectrumHue + 1.5f) % 360f
+                    delay(80L)
+                }
+            }
+
+            // Record every played song into the private on-device journal.
+            LaunchedEffect(playerState.nowPlaying?.uri, playerState.playing) {
+                val track = playerState.nowPlaying
+                if (track != null && playerState.playing) {
+                    journal.recordPlay(track)
+                    statsState.value = journal.loadSummary()
+                }
+            }
+
+            // Persist selected theme ID across restarts.
+            LaunchedEffect(basePalette.id) {
+                prefs.edit().putString("theme_id", basePalette.id).apply()
+            }
+
+            val resolvedPalette = MystifyAllThemes.resolveDynamic(
+                base = basePalette,
+                coverAccent = null,
+                coverDark = null,
+                spectrumHue = spectrumHue,
+            )
 
             LaunchedEffect(engineState) {
                 when (val s = engineState) {
@@ -50,21 +122,95 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MystifyTheme(palette = palette) {
-                when (authState) {
-                    is AuthState.SignedIn -> MainScaffold(
-                        viewModel = viewModel,
-                        onEnsurePlaybackService = ::ensurePlaybackService,
-                    )
-                    else -> LoginScreen(
-                        authState = authState,
-                        onSignInClick = { viewModel.startDeviceLogin(::openCustomTab) },
-                        onOpenVerificationUrl = ::openCustomTab,
-                        onCancelLogin = viewModel::cancelLogin,
-                    )
+            val dir = if (activeLang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            CompositionLocalProvider(LocalLayoutDirection provides dir) {
+                MystifyTheme(palette = resolvedPalette) {
+                    when (authState) {
+                        is AuthState.SignedIn -> MainScaffold(
+                            viewModel = viewModel,
+                            activeLanguage = activeLang,
+                            isOffline = isOffline,
+                            hasAudioPermission = hasAudioPermState.value,
+                            localTracks = localTracksState.value,
+                            statsSummary = statsState.value,
+                            onSelectLanguage = { code ->
+                                I18n.setLanguage(this@MainActivity, code)
+                                prefs.edit().putString("language", code).apply()
+                            },
+                            onRequestAudioPermission = ::requestAudioPermission,
+                            onRescanLocalMusic = ::rescanLocalMusic,
+                            onRefreshStats = { statsState.value = journal.loadSummary() },
+                            onClearStats = {
+                                journal.clear()
+                                statsState.value = StatsSummary()
+                            },
+                            onCopyDebugInfo = ::copyDebugInfo,
+                            onEnsurePlaybackService = ::ensurePlaybackService,
+                        )
+                        else -> LoginScreen(
+                            authState = authState,
+                            onSignInClick = { viewModel.startDeviceLogin(::openCustomTab) },
+                            onOpenVerificationUrl = ::openCustomTab,
+                            onCancelLogin = viewModel::cancelLogin,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        offlineMonitor.release()
+        super.onDestroy()
+    }
+
+    private fun checkAudioPermission(): Boolean {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestAudioPermission() {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        audioPermission.launch(perm)
+    }
+
+    private fun rescanLocalMusic() {
+        Thread {
+            val scanned = LocalMusicScanner.scanTracks(this)
+            localTracksState.value = scanned
+            val folders = LocalMusicScanner.uniqueFolders(scanned)
+            if (folders.isNotEmpty()) {
+                viewModel.registerLocalFolders(folders)
+            }
+        }.start()
+    }
+
+    private fun copyDebugInfo() {
+        val crashLog = filesDir.resolve("mystify/logs/last-crash.log")
+            .takeIf { it.exists() }
+            ?.readText()
+            ?.take(800)
+            ?: "none"
+        val info = buildString {
+            appendLine("Mystify Android v0.9.9")
+            appendLine("Android API: ${Build.VERSION.SDK_INT}")
+            appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
+            appendLine("Theme: ${viewModel.palette.value.id}")
+            appendLine("Language: ${I18n.language.value.code}")
+            appendLine("Offline: ${offlineMonitor.isOffline.value}")
+            appendLine("Last crash: $crashLog")
+        }
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("Mystify Debug Info", info))
+        Toast.makeText(this, "Debug info copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun openCustomTab(url: String) {
@@ -88,7 +234,6 @@ class MainActivity : ComponentActivity() {
                 notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        // Use startService so Media3 promotes the service to foreground only once playback is active.
         val intent = Intent(this, PlaybackService::class.java)
         runCatching { startService(intent) }
     }
