@@ -132,4 +132,41 @@ class SettingsStateTest {
         assertTrue(encoded.contains("\"shuffleMode\":\"balanced\""))
         assertTrue(encoded.contains("\"pauseOnDisconnect\":false"))
     }
+
+    @Test
+    fun background_source_and_blur_dim_are_clamped() {
+        val bad = AppearanceSettings(
+            backgroundSource = "invalid",
+            customBackgroundPath = "   ",
+            backgroundBlur = 4f,
+            backgroundDim = 0.01f,
+        ).clamped()
+        assertEquals("theme", bad.backgroundSource)
+        assertEquals(null, bad.customBackgroundPath)
+        assertEquals(1f, bad.backgroundBlur, 0.001f)
+        assertEquals(0.15f, bad.backgroundDim, 0.001f)
+
+        val good = AppearanceSettings(
+            backgroundSource = "custom_image",
+            customBackgroundPath = "/data/user/0/bg.jpg",
+            backgroundBlur = 0.5f,
+            backgroundDim = 0.7f,
+        ).clamped()
+        assertEquals("custom_image", good.backgroundSource)
+        assertEquals("/data/user/0/bg.jpg", good.customBackgroundPath)
+        assertEquals(0.5f, good.backgroundBlur, 0.001f)
+        assertEquals(0.7f, good.backgroundDim, 0.001f)
+    }
+
+    @Test
+    fun greeting_matches_device_hour_windows() {
+        assertEquals("Good morning", greetingForHour(5))
+        assertEquals("Good morning", greetingForHour(11))
+        assertEquals("Good afternoon", greetingForHour(12))
+        assertEquals("Good afternoon", greetingForHour(16))
+        assertEquals("Good evening", greetingForHour(17))
+        assertEquals("Good evening", greetingForHour(23))
+        assertEquals("Good evening", greetingForHour(0))
+        assertEquals("Good evening", greetingForHour(4))
+    }
 }

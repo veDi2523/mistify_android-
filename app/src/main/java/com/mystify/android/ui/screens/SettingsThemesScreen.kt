@@ -89,6 +89,8 @@ fun SettingsThemesSheet(
     onUpdateAppearance: ((AppearanceSettings) -> AppearanceSettings) -> Unit,
     onUpdatePerformance: ((PerformanceSettings) -> PerformanceSettings) -> Unit,
     onResetGlass: () -> Unit,
+    onPickBackgroundImage: () -> Unit,
+    onClearBackgroundImage: () -> Unit,
     onSelectLanguage: (String) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenDevicesCast: () -> Unit,
@@ -177,6 +179,8 @@ fun SettingsThemesSheet(
                             onSelectTheme = onSelectTheme,
                             onUpdate = onUpdateAppearance,
                             onResetGlass = onResetGlass,
+                            onPickBackgroundImage = onPickBackgroundImage,
+                            onClearBackgroundImage = onClearBackgroundImage,
                         )
                         SettingsTab.Performance -> PerformanceTabContent(
                             perf = settings.performance,
@@ -365,8 +369,61 @@ private fun AppearanceTabContent(
     onSelectTheme: (String) -> Unit,
     onUpdate: ((AppearanceSettings) -> AppearanceSettings) -> Unit,
     onResetGlass: () -> Unit,
+    onPickBackgroundImage: () -> Unit,
+    onClearBackgroundImage: () -> Unit,
 ) {
     val palette = LocalMystifyPalette.current
+
+    SectionLabel("App Background")
+    SettingsCard {
+        SegmentedPills(
+            options = listOf("theme" to "Theme", "cover_art" to "Cover Art", "custom_image" to "Custom"),
+            selected = appearance.backgroundSource,
+            onSelect = { src -> onUpdate { it.copy(backgroundSource = src) } },
+        )
+        when (appearance.backgroundSource) {
+            "cover_art" -> {
+                Text(
+                    "Uses the currently playing song's cover art behind the entire app.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.muted,
+                )
+            }
+            "custom_image" -> {
+                val hasFile = !appearance.customBackgroundPath.isNullOrBlank()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    QuickNavPill(if (hasFile) "Change Image" else "Pick Image", onPickBackgroundImage, Modifier.weight(1f))
+                    if (hasFile) {
+                        QuickNavPill("Clear", onClearBackgroundImage, Modifier.weight(0.6f))
+                    }
+                }
+                if (!hasFile) {
+                    Text(
+                        "Pick a photo from your device to use as the app backdrop.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.muted,
+                    )
+                }
+            }
+        }
+        if (appearance.backgroundSource != "theme") {
+            DividerHairline()
+            SliderRow(
+                label = "Background blur",
+                valueText = "${(appearance.backgroundBlur * 100).roundToInt()}%",
+                value = appearance.backgroundBlur,
+                range = 0f..1f,
+                onValueChange = { v -> onUpdate { it.copy(backgroundBlur = v) } },
+            )
+            SliderRow(
+                label = "Background dim",
+                valueText = "${(appearance.backgroundDim * 100).roundToInt()}%",
+                value = appearance.backgroundDim,
+                range = 0.15f..0.88f,
+                onValueChange = { v -> onUpdate { it.copy(backgroundDim = v) } },
+            )
+        }
+    }
 
     SectionLabel("Layout Style")
     SettingsCard {

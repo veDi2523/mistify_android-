@@ -63,6 +63,12 @@ class MainActivity : ComponentActivity() {
         if (granted) rescanLocalMusic()
     }
 
+    private val backgroundImagePicker = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) persistCustomBackground(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -135,11 +141,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val bgMedia = com.mystify.android.core.AppBackgroundMedia(
+                currentCoverUrl = playerState.nowPlaying?.art?.pick(settings.artworkTargetPx(800)),
+                customImagePath = settings.appearance.customBackgroundPath,
+            )
             val dir = if (activeLang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             val forceReduceMotion = settings.performance.reduceMotion || settings.performance.graphicsQuality == "off"
             CompositionLocalProvider(
                 LocalLayoutDirection provides dir,
                 com.mystify.android.core.LocalMystifySettings provides settings,
+                com.mystify.android.core.LocalBackgroundMedia provides bgMedia,
             ) {
                 com.mystify.android.ui.theme.ProvideReducedMotion(forceReduce = forceReduceMotion) {
                     MystifyTheme(palette = resolvedPalette) {
@@ -155,6 +166,8 @@ class MainActivity : ComponentActivity() {
                                     I18n.setLanguage(this@MainActivity, code)
                                     prefs.edit().putString("language", code).apply()
                                 },
+                                onPickBackgroundImage = ::pickBackgroundImage,
+                                onClearBackgroundImage = ::clearBackgroundImage,
                                 onRequestAudioPermission = ::requestAudioPermission,
                                 onRescanLocalMusic = ::rescanLocalMusic,
                                 onRefreshStats = { statsState.value = journal.loadSummary() },
@@ -212,6 +225,51 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 
+    private fun pickBackgroundImage() {
+        backgroundImagePicker.launch(
+            androidx.activity.result.PickVisualMediaRequest(
+                ActivityResultContracts.PickVisualMedia.ImageOnly,
+            ),
+        )
+    }
+
+    private fun clearBackgroundImage() {
+        val bgDir = filesDir.resolve("mystify/bg")
+        bgDir.listFiles()?.forEach { it.delete() }
+        viewModel.updateAppearance {
+            it.copy(
+                customBackgroundPath = null,
+                backgroundSource = if (it.backgroundSource == "custom_image") "theme" else it.backgroundSource,
+            )
+        }
+    }
+
+    private fun persistCustomBackground(uri: Uri) {
+        Thread {
+            runCatching {
+                val bgDir = filesDir.resolve("mystify/bg").apply { mkdirs() }
+                val dest = bgDir.resolve("custom_bg_${System.currentTimeMillis()}.img")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@runCatching
+                bgDir.listFiles()?.filter { it.absolutePath != dest.absolutePath }?.forEach { it.delete() }
+                viewModel.updateAppearance {
+                    it.copy(
+                        backgroundSource = "custom_image",
+                        customBackgroundPath = dest.absolutePath,
+                    )
+                }
+                runOnUiThread {
+                    Toast.makeText(this, "Background image updated", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure {
+                runOnUiThread {
+                    Toast.makeText(this, "Could not load image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
     private fun copyDebugInfo() {
         val crashLog = filesDir.resolve("mystify/logs/last-crash.log")
             .takeIf { it.exists() }
@@ -220,10 +278,10 @@ class MainActivity : ComponentActivity() {
             ?: "none"
         val s = viewModel.settings.value
         val info = buildString {
-            appendLine("Mystify Android v0.9.10")
+            appendLine("Mystify Android v0.9.11")
             appendLine("Android API: ${Build.VERSION.SDK_INT}")
             appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
-            appendLine("Theme: ${viewModel.palette.value.id} (auto=${s.appearance.autoThemeMode})")
+            appendLine("Theme: ${viewModel.palette.value.id} (auto=${s.appearance.autoThemeMode}, bg=${s.appearance.backgroundSource})")
             appendLine("Layout: ${s.appearance.layoutMode} | Graphics: ${s.performance.graphicsQuality} | Energy: ${s.performance.energySaver}")
             appendLine("Quality idx: ${s.audio.streamingQualityIndex} | Crossfade: ${s.audio.crossfadeEnabled} (${s.audio.crossfadeSecs}s) | Shuffle: ${s.audio.shuffleMode}")
             appendLine("Language: ${I18n.language.value.code}")

@@ -28,17 +28,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.mystify.android.core.CardDto
 import com.mystify.android.core.HomeDataDto
+import com.mystify.android.core.greetingForHour
 import com.mystify.android.ui.components.ErrorBanner
 import com.mystify.android.ui.components.GlassSurface
 import com.mystify.android.ui.components.ShelfCard
 import com.mystify.android.ui.state.UiState
 import com.mystify.android.ui.theme.LocalMystifyPalette
 import com.mystify.android.ui.theme.springClickable
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -49,6 +56,13 @@ fun HomeScreen(
     bottomPadding: PaddingValues,
 ) {
     val palette = LocalMystifyPalette.current
+    var greeting by remember { mutableStateOf(greetingForHour()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            greeting = greetingForHour()
+            delay(60_000L)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -58,7 +72,7 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = (state as? UiState.Ready)?.data?.greeting?.ifBlank { "Good evening" } ?: "Discover",
+                text = greeting,
                 style = MaterialTheme.typography.displaySmall,
                 color = palette.text,
                 modifier = Modifier.weight(1f),

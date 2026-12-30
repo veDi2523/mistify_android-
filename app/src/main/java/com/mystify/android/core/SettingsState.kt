@@ -83,6 +83,10 @@ data class AppearanceSettings(
     val nightThemeId: String = "aurora",
     val dayStartHour: Int = 7, // 0..23
     val nightStartHour: Int = 19, // 0..23
+    val backgroundSource: String = "theme", // theme | cover_art | custom_image
+    val customBackgroundPath: String? = null,
+    val backgroundBlur: Float = 0.55f, // 0f..1f
+    val backgroundDim: Float = 0.58f, // 0.15f..0.88f
     val dynamicAccentFromArt: Boolean = true,
     val movingBackground: Boolean = true,
     val backgroundMotion: String = "fluid", // classic | fluid
@@ -99,6 +103,10 @@ data class AppearanceSettings(
         autoThemeMode = if (autoThemeMode == "schedule") "schedule" else "manual",
         dayStartHour = dayStartHour.coerceIn(0, 23),
         nightStartHour = nightStartHour.coerceIn(0, 23),
+        backgroundSource = if (backgroundSource in BACKGROUND_SOURCES) backgroundSource else "theme",
+        customBackgroundPath = customBackgroundPath?.takeIf { it.isNotBlank() },
+        backgroundBlur = backgroundBlur.coerceIn(0f, 1f),
+        backgroundDim = backgroundDim.coerceIn(0.15f, 0.88f),
         backgroundMotion = if (backgroundMotion == "classic") "classic" else "fluid",
         glassBlur = glassBlur.coerceIn(0f, 1f),
         glassOpacity = glassOpacity.coerceIn(0.25f, 0.90f),
@@ -108,12 +116,30 @@ data class AppearanceSettings(
     )
 
     companion object {
+        val BACKGROUND_SOURCES = listOf("theme", "cover_art", "custom_image")
         val VISUALIZER_COLORS = listOf("accent", "white", "rainbow")
         val COVER_SHAPES = listOf("rounded", "square", "circle")
 
         fun defaultGlass() = AppearanceSettings().let { d ->
             Triple(d.glassBlur, d.glassOpacity, d.glassTint)
         }
+    }
+}
+
+data class AppBackgroundMedia(
+    val currentCoverUrl: String? = null,
+    val customImagePath: String? = null,
+)
+
+val LocalBackgroundMedia = staticCompositionLocalOf { AppBackgroundMedia() }
+
+/** Returns a device-time greeting ("Good morning" / "Good afternoon" / "Good evening"). */
+fun greetingForHour(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): String {
+    val h = ((hourOfDay % 24) + 24) % 24
+    return when (h) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        else -> "Good evening"
     }
 }
 
