@@ -24,8 +24,8 @@ android {
         applicationId = "com.mystify.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.9.14"
+        versionCode = 8
+        versionName = "0.9.15"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")

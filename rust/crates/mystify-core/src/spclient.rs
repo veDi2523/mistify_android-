@@ -159,7 +159,14 @@ pub fn set_audio_quality(quality: AudioQuality) {
             cache.clear();
         }
         if let Ok(mut access) = shared_format_access().lock() {
-            access.refused.clear();
+            let cooling_down = shared_license_cooldown()
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .is_some_and(|until| until > Instant::now());
+            if !cooling_down {
+                access.refused.clear();
+            }
         }
     }
 }
@@ -423,7 +430,7 @@ impl SpClient {
         &self.api
     }
 
-    fn license_cooldown_remaining(&self) -> Option<Duration> {
+    pub fn license_cooldown_remaining(&self) -> Option<Duration> {
         let guard = shared_license_cooldown().lock().ok()?;
         let until = (*guard)?;
         let now = Instant::now();
@@ -432,7 +439,7 @@ impl SpClient {
 
     fn license_rate_limited(&self) -> SpotifyError {
         if let Ok(mut guard) = shared_license_cooldown().lock() {
-            *guard = Some(Instant::now() + Duration::from_secs(30));
+            *guard = Some(Instant::now() + Duration::from_secs(45));
         }
         let body = if account_free() {
             "PlayPlay license endpoint rate-limited this free-account session (HTTP 429); try High/Normal quality or wait a minute"
@@ -1663,6 +1670,26 @@ mod tests {
         // Granted after all, for example after an upgrade.
         access.learn(22, &[]);
         assert_eq!(order(&access, AudioQuality::Auto, &offered)[0], 22);
+    }
+
+    #[test]
+    fn license_cooldown_guards_refusal_clear() {
+        let sp = SpClient::new(ApiClient::new("test"));
+        let _err = sp.license_rate_limited();
+        let rem = sp.license_cooldown_remaining().expect("cooldown should be active");
+        assert!(rem > Duration::from_secs(30) && rem <= Duration::from_secs(46));
+        if let Ok(mut access) = shared_format_access().lock() {
+            access.refused.insert(22, Instant::now());
+        }
+        set_audio_quality(AudioQuality::High);
+        let still_refused = shared_format_access()
+            .lock()
+            .unwrap()
+            .refused
+            .contains_key(&22);
+        assert!(still_refused, "refusals must not be cleared during license cooldown");
+        set_audio_quality(AudioQuality::Auto);
+        reset_format_access();
     }
 
     const LICENSE: [u8; 24] = [

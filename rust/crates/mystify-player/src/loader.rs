@@ -185,6 +185,12 @@ impl Loader {
                 load.set(Progress::Cached(cache_uri));
                 return Ok(());
             }
+            if !urgent && sp.license_cooldown_remaining().is_some() {
+                return Err(SpotifyError::Status {
+                    status: 429,
+                    body: "skipping prefetch during license rate-limit cooldown".into(),
+                });
+            }
             // Relinked tracks keep the requested URI as the cache key, so a
             // prefetch and playback of the same track share one download.
             let resolved = crate::resolve_track_uri(&sp, &cache_uri).await;

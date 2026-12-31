@@ -653,6 +653,14 @@ class AppViewModel(
         dispatchCommand(PlayerCommandDto.TogglePause)
     }
 
+    fun retryCurrentTrack() {
+        val state = playerState.value
+        if (state.nowPlaying != null && !state.playing) {
+            // TogglePause while idle keeps playlist context and resumes from pending_seek.
+            dispatchCommand(PlayerCommandDto.TogglePause)
+        }
+    }
+
     fun next() {
         dispatchCommand(PlayerCommandDto.Next)
     }

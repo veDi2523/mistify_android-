@@ -127,6 +127,35 @@ class AppViewModelTest {
         assertEquals("native crash", (vm.authState.value as AuthState.Error).message)
     }
 
+    @Test
+    fun retryCurrentTrackOnlySendsTogglePauseWhenStoppedWithTrack() = runTest {
+        val fake = FakeDataSource(authenticated = true)
+        val vm = AppViewModel(fake)
+        // Idle with no track -> no-op
+        vm.retryCurrentTrack()
+        testScheduler.advanceUntilIdle()
+        assertTrue(fake.sentCommands.isEmpty())
+
+        // Stopped with track & error -> TogglePause
+        (fake.playerState as MutableStateFlow).value = PlayerStateDto(
+            nowPlaying = TrackDto(uri = "spotify:track:abc", title = "Song"),
+            playing = false,
+            error = "Playback error: HTTP 429",
+        )
+        vm.retryCurrentTrack()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf<PlayerCommandDto>(PlayerCommandDto.TogglePause), fake.sentCommands)
+
+        // Already playing -> no-op
+        (fake.playerState as MutableStateFlow).value = PlayerStateDto(
+            nowPlaying = TrackDto(uri = "spotify:track:abc", title = "Song"),
+            playing = true,
+        )
+        vm.retryCurrentTrack()
+        testScheduler.advanceUntilIdle()
+        assertEquals(1, fake.sentCommands.size)
+    }
+
     private class FakeDataSource(
         private val authenticated: Boolean,
         private val homeResult: BridgeResult<HomeDataDto> = BridgeResult.Success(HomeDataDto(greeting = "Hi")),
@@ -134,6 +163,7 @@ class AppViewModelTest {
     ) : MystifyDataSource {
         override val playerState: StateFlow<PlayerStateDto> = MutableStateFlow(PlayerStateDto())
         val searchQueries = mutableListOf<String>()
+        val sentCommands = mutableListOf<PlayerCommandDto>()
         var homeLoads = 0
 
         override suspend fun getSessionInfo() = BridgeResult.Success(SessionInfoDto(authenticated, if (authenticated) "tester" else null))
@@ -154,7 +184,10 @@ class AppViewModelTest {
         override suspend fun loadAlbum(uri: String) = BridgeResult.Success(AlbumPageDto(uri = uri))
         override suspend fun loadArtist(uri: String) = BridgeResult.Success(ArtistPageDto(uri = uri))
         override suspend fun likeTracks(uris: List<String>, like: Boolean) = likeResult
-        override suspend fun sendCommand(command: PlayerCommandDto) = BridgeResult.Success(OkDto(ok = true))
+        override suspend fun sendCommand(command: PlayerCommandDto): BridgeResult<OkDto> {
+            sentCommands += command
+            return BridgeResult.Success(OkDto(ok = true))
+        }
         override fun positionMs(): Long = 0L
     }
 }

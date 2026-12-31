@@ -199,8 +199,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun syncSystemPlaybackState(state: PlayerStateDto) {
-        if (state.playing) {
-            if (!hasAudioFocus) {
+        val keepAlive = state.playing || state.audioLoading
+        if (keepAlive) {
+            if (state.playing && !hasAudioFocus) {
                 hasAudioFocus = audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
             }
             registerNoisyIfNeeded()
@@ -258,7 +259,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         val notification = buildMediaNotification(session, state, cachedArtBitmap)
-        if (state.playing || forceForeground) {
+        if (state.playing || state.audioLoading || forceForeground) {
             runCatching {
                 ServiceCompat.startForeground(
                     this,
@@ -308,10 +309,16 @@ class PlaybackService : MediaSessionService() {
         }
         val playPauseLabel = if (state.playing) "Pause" else "Play"
 
+        val subtitle = when {
+            !state.error.isNullOrBlank() -> state.error
+            state.audioLoading -> "Buffering…"
+            else -> track?.artistNames?.ifBlank { track.album?.name.orEmpty() } ?: "Ready to play"
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_music)
             .setContentTitle(track?.title ?: getString(R.string.app_name))
-            .setContentText(track?.artistNames?.ifBlank { track.album?.name.orEmpty() } ?: "Ready to play")
+            .setContentText(subtitle)
             .setSubText(track?.album?.name?.takeIf { it.isNotBlank() })
             .setLargeIcon(artwork)
             .setContentIntent(openApp)
@@ -391,8 +398,9 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep playing in the background when active; stop cleanly if idle/paused.
-        if (!RustBridge.playerState.value.playing) {
+        // Keep playing in the background when active or buffering; stop cleanly if idle/paused.
+        val state = RustBridge.playerState.value
+        if (!state.playing && !state.audioLoading) {
             stopSelf()
         }
     }

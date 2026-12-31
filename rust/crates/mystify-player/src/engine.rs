@@ -844,6 +844,8 @@ impl Engine {
                     Some(res) => {
                         opened = Some(match res {
                             Ok(Loaded::Cached(uri)) => self.open_cached(&uri).map(Ok).unwrap_or_else(|| {
+                                self.cache.remove(&uri);
+                                self.cache.remove_pin(&uri);
                                 Err(SpotifyError::Io(std::io::Error::other(
                                     "cache entry is not playable",
                                 )))

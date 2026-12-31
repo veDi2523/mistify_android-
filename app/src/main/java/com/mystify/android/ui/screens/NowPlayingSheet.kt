@@ -572,7 +572,29 @@ fun NowPlayingOverlay(
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                val playbackError = playerState.error?.takeIf { it.isNotBlank() }
+                if (playbackError != null) {
+                    Spacer(Modifier.height(10.dp))
+                    GlassSurface(
+                        cornerRadius = 14.dp,
+                        tintAlpha = 0.82f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .springClickable(onClick = onTogglePause),
+                    ) {
+                        Text(
+                            text = "$playbackError  ·  Tap to retry",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFFB4B4),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                } else {
+                    Spacer(Modifier.height(18.dp))
+                }
 
                 // Main transport controls
                 Row(

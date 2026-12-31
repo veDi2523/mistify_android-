@@ -287,17 +287,31 @@ fun MainScaffold(
                         )
                     }
                 }
-                val errMsg = commandError
+                val playbackErr = playerState.error?.takeIf { it.isNotBlank() }
+                val errMsg = commandError ?: playbackErr
                 if (errMsg != null) {
                     GlassSurface(
                         cornerRadius = 16.dp,
-                        tintAlpha = 0.78f,
+                        tintAlpha = 0.84f,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .springClickable(onClick = viewModel::clearCommandError),
+                            .springClickable(
+                                onClick = {
+                                    if (commandError != null) {
+                                        viewModel.clearCommandError()
+                                    } else {
+                                        onEnsurePlaybackService()
+                                        viewModel.retryCurrentTrack()
+                                    }
+                                },
+                            ),
                     ) {
                         Text(
-                            text = errMsg,
+                            text = if (commandError == null && playbackErr != null) {
+                                "$errMsg  ·  Tap to retry"
+                            } else {
+                                errMsg
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color(0xFFFFB4B4),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),

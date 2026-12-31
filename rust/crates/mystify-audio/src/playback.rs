@@ -764,10 +764,10 @@ impl Output {
             .default_output_config()
             .map_err(|e| format!("default output config: {e}"))?
             .config();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "android"))]
         {
-            // Shared-mode WASAPI otherwise queues only one device period (~10 ms). Extra
-            // slack keeps late callbacks from reaching the speakers while the PC is busy.
+            // Shared-mode WASAPI and Android AAudio default bursts can be very small (~2-10 ms).
+            // Extra slack keeps late callbacks (screen off / CPU throttle) from underrunning.
             config.buffer_size = cpal::BufferSize::Fixed(((config.sample_rate as u64 * 80 / 1000) as u32).max(1));
         }
         Ok(Self::Device(device, config))

@@ -73,13 +73,20 @@ impl ApiClient {
     {
         let token = self.bearer().await?;
         let resp = build(&token).send().await?;
-        if resp.status().as_u16() == 401 {
+        let status = resp.status().as_u16();
+        if status == 401 {
             if let Some(session) = &self.session {
                 if let Ok(new_token) = session.refresh_after_unauthorized(&token).await {
                     if new_token != token {
                         return Ok(build(&new_token).send().await?);
                     }
                 }
+            }
+        } else if status == 429 && !resp.url().path().contains("/playplay/") {
+            let wait = parse_retry_after(&resp).unwrap_or(std::time::Duration::from_secs(2));
+            if wait <= std::time::Duration::from_secs(15) {
+                tokio::time::sleep(wait).await;
+                return Ok(build(&token).send().await?);
             }
         }
         Ok(resp)
@@ -357,9 +364,20 @@ impl ApiClient {
     }
 }
 
+fn parse_retry_after(resp: &reqwest::Response) -> Option<std::time::Duration> {
+    parse_retry_after_header(resp.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?)
+}
+
+pub(crate) fn parse_retry_after_header(raw: &str) -> Option<std::time::Duration> {
+    let secs = raw.trim().parse::<u64>().ok()?;
+    Some(std::time::Duration::from_secs(secs.clamp(1, 120)))
+}
+
 fn build_http() -> reqwest::Client {
     crate::proxy::client_builder()
         .user_agent(SPOTIFY_UA)
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .read_timeout(std::time::Duration::from_secs(20))
         .build()
         .expect("build reqwest client")
 }
@@ -415,5 +433,14 @@ mod tests {
         ApiClient::new("t").get_json(&url).await.unwrap();
         set_accept_language(None);
         assert!(server.join().unwrap().contains("accept-language: fr-fr,fr;q=0.9\r\n"));
+    }
+
+    #[test]
+    fn parses_retry_after_seconds_with_bounds() {
+        assert_eq!(parse_retry_after_header("0"), Some(std::time::Duration::from_secs(1)));
+        assert_eq!(parse_retry_after_header("5"), Some(std::time::Duration::from_secs(5)));
+        assert_eq!(parse_retry_after_header(" 12 "), Some(std::time::Duration::from_secs(12)));
+        assert_eq!(parse_retry_after_header("999"), Some(std::time::Duration::from_secs(120)));
+        assert_eq!(parse_retry_after_header("invalid"), None);
     }
 }
